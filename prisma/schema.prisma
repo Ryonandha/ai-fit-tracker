@@ -1,0 +1,100 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+enum ActivityLevel {
+  SEDENTARY
+  LIGHT
+  MODERATE
+  ACTIVE
+}
+
+enum FitnessGoal {
+  CUTTING
+  BULKING
+  MAINTAIN
+}
+
+enum MealType {
+  SARAPAN
+  MAKAN_SIANG
+  MAKAN_MALAM
+  CAMILAN
+}
+
+enum WorkoutCategory {
+  STRENGTH
+  CARDIO
+  MOBILITY
+}
+
+model UserProfile {
+  id             String        @id @default(cuid())
+  name           String
+  gender         Gender        @default(MALE)
+  age            Int
+  heightCm       Float
+  weightKg       Float
+  targetWeightKg Float
+  activityLevel  ActivityLevel @default(MODERATE)
+  goal           FitnessGoal   @default(MAINTAIN)
+  dailyCalories  Int
+  proteinGrams   Int
+  carbsGrams     Int
+  fatGrams       Int
+  updatedAt      DateTime      @updatedAt
+}
+
+model DailyLog {
+  id         String         @id @default(cuid())
+  date       DateTime       @unique @db.Date
+  waterMl    Int            @default(0)
+  sleepHours Float          @default(0)
+  notes      String?
+  meals      MealEntry[]
+  workouts   WorkoutEntry[]
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+}
+
+model MealEntry {
+  id         String   @id @default(cuid())
+  dailyLogId String
+  dailyLog   DailyLog @relation(fields: [dailyLogId], references: [id], onDelete: Cascade)
+  name       String
+  mealType   MealType
+  calories   Int
+  protein    Float
+  carbs      Float
+  fat        Float
+  createdAt  DateTime @default(now())
+
+  @@index([dailyLogId])
+}
+
+model WorkoutEntry {
+  id              String          @id @default(cuid())
+  dailyLogId      String
+  dailyLog        DailyLog        @relation(fields: [dailyLogId], references: [id], onDelete: Cascade)
+  exerciseName    String
+  category        WorkoutCategory
+  sets            Int?
+  reps            Int?
+  weightKg        Float?
+  durationMinutes Int?
+  caloriesBurned  Int             @default(0)
+  createdAt       DateTime        @default(now())
+
+  @@index([dailyLogId])
+}
