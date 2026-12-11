@@ -188,7 +188,7 @@ export function PlanGeneratorCard({
                 Generator Rencana 1-Klik AI
               </h2>
               <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200">
-                Gemini 2.5 Flash
+                Gemini 3.5 Flash-Lite
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">

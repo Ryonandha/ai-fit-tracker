@@ -266,57 +266,147 @@ export const QUICK_MEAL_PRESETS: Array<{
   },
 ];
 
-export const QUICK_WORKOUT_PRESETS: Array<{
+export type CardioActivityKind = "RUNNING" | "CYCLING";
+
+export interface QuickWorkoutPreset {
   exerciseName: string;
+  label: string;
   category: WorkoutCategoryValue;
   sets: number | null;
   reps: number | null;
   weightKg: number | null;
+  distanceKm: number | null;
+  cardioKind?: CardioActivityKind;
   durationMinutes: number;
   caloriesBurned: number;
-}> = [
+}
+
+/**
+ * Menghitung estimasi kalori & durasi kardio berbasis jarak (km) dan berat badan (kg):
+ * - Lari (~9–10 km/j): ~weightKg × distanceKm × 1.03 kkal, ~6.5 menit/km
+ * - Bersepeda (~15–18 km/j): ~weightKg × distanceKm × 0.45 kkal, ~3.8 menit/km
+ */
+export function calculateCardioByDistance(params: {
+  kind: CardioActivityKind;
+  distanceKm: number;
+  weightKg?: number | null;
+  durationMinutes?: number | null;
+}): {
+  durationMinutes: number;
+  caloriesBurned: number;
+  suggestedName: string;
+} {
+  const safeWeight =
+    params.weightKg && params.weightKg > 0 ? params.weightKg : 60;
+  const safeDistance = Math.max(0.1, params.distanceKm);
+  const formattedDistance = Number(safeDistance.toFixed(2))
+    .toString()
+    .replace(".", ",");
+
+  if (params.kind === "RUNNING") {
+    const estimatedDuration = Math.max(1, Math.round(safeDistance * 6.5));
+    const finalDuration =
+      params.durationMinutes && params.durationMinutes > 0
+        ? Math.round(params.durationMinutes)
+        : estimatedDuration;
+    const caloriesBurned = Math.max(
+      1,
+      Math.round(safeWeight * safeDistance * 1.03)
+    );
+    return {
+      durationMinutes: finalDuration,
+      caloriesBurned,
+      suggestedName: `Lari (${formattedDistance} km)`,
+    };
+  }
+
+  const estimatedDuration = Math.max(1, Math.round(safeDistance * 3.8));
+  const finalDuration =
+    params.durationMinutes && params.durationMinutes > 0
+      ? Math.round(params.durationMinutes)
+      : estimatedDuration;
+  const caloriesBurned = Math.max(
+    1,
+    Math.round(safeWeight * safeDistance * 0.45)
+  );
+  return {
+    durationMinutes: finalDuration,
+    caloriesBurned,
+    suggestedName: `Bersepeda (${formattedDistance} km)`,
+  };
+}
+
+export const QUICK_CARDIO_PRESETS: QuickWorkoutPreset[] = [
+  {
+    exerciseName: "Lari (3 km)",
+    label: "Lari 3 km",
+    category: "CARDIO",
+    sets: null,
+    reps: null,
+    weightKg: null,
+    distanceKm: 3,
+    cardioKind: "RUNNING",
+    durationMinutes: 20,
+    caloriesBurned: 185,
+  },
+  {
+    exerciseName: "Lari (5 km)",
+    label: "Lari 5 km",
+    category: "CARDIO",
+    sets: null,
+    reps: null,
+    weightKg: null,
+    distanceKm: 5,
+    cardioKind: "RUNNING",
+    durationMinutes: 33,
+    caloriesBurned: 309,
+  },
+  {
+    exerciseName: "Bersepeda (10 km)",
+    label: "Bersepeda 10 km",
+    category: "CARDIO",
+    sets: null,
+    reps: null,
+    weightKg: null,
+    distanceKm: 10,
+    cardioKind: "CYCLING",
+    durationMinutes: 38,
+    caloriesBurned: 270,
+  },
+];
+
+export const QUICK_WORKOUT_PRESETS: QuickWorkoutPreset[] = [
+  ...QUICK_CARDIO_PRESETS,
   {
     exerciseName: "Bench Press / Push-Up Progresif",
+    label: "Bench Press / Push-Up",
     category: "STRENGTH",
     sets: 4,
     reps: 10,
     weightKg: 40,
+    distanceKm: null,
     durationMinutes: 20,
     caloriesBurned: 135,
   },
   {
     exerciseName: "Barbell / Goblet Squat",
+    label: "Barbell / Goblet Squat",
     category: "STRENGTH",
     sets: 4,
     reps: 10,
     weightKg: 50,
+    distanceKm: null,
     durationMinutes: 25,
     caloriesBurned: 180,
   },
   {
-    exerciseName: "Lari Santai Zona 2 (Jogging)",
-    category: "CARDIO",
-    sets: null,
-    reps: null,
-    weightKg: null,
-    durationMinutes: 30,
-    caloriesBurned: 280,
-  },
-  {
-    exerciseName: "Jalan Cepat Incline Treadmill",
-    category: "CARDIO",
-    sets: null,
-    reps: null,
-    weightKg: null,
-    durationMinutes: 30,
-    caloriesBurned: 210,
-  },
-  {
     exerciseName: "Full-Body Mobility & Stretching",
+    label: "Mobility & Stretching",
     category: "MOBILITY",
     sets: null,
     reps: null,
     weightKg: null,
+    distanceKm: null,
     durationMinutes: 20,
     caloriesBurned: 75,
   },

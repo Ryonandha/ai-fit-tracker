@@ -146,7 +146,7 @@ export function CoachClient({ snapshot, hasGeminiKey }: CoachClientProps) {
           <div className="text-xs leading-relaxed sm:text-sm">
             <p className="font-bold">GEMINI_API_KEY Belum Ditemukan</p>
             <p className="mt-0.5 text-amber-800">
-              Tambahkan <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">GEMINI_API_KEY</code> di file <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">.env</code> untuk mengaktifkan obrolan streaming dan generator rencana 1-klik Gemini 2.5 Flash.
+              Tambahkan <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">GEMINI_API_KEY</code> di file <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">.env</code> untuk mengaktifkan obrolan streaming dan generator rencana 1-klik Gemini 3.5 Flash-Lite.
             </p>
           </div>
         </div>
@@ -300,7 +300,7 @@ export function CoachClient({ snapshot, hasGeminiKey }: CoachClientProps) {
               <div>
                 <h2 className="text-sm font-extrabold">AI Fit Coach</h2>
                 <p className="text-[11px] text-slate-400">
-                  Gemini 2.5 Flash · Konteks otomatis tersinkronisasi
+                  Gemini 3.5 Flash-Lite · Konteks otomatis tersinkronisasi
                 </p>
               </div>
             </div>

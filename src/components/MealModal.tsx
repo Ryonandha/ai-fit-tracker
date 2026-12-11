@@ -320,7 +320,7 @@ export function MealModal({
               Hitung Otomatis dengan AI (Foto / Ketik Menu)
             </p>
             <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
-              Gemini Vision
+              Gemini 3.5 Flash-Lite
             </span>
           </div>
 

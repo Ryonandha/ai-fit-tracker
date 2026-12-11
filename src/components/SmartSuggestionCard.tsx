@@ -200,7 +200,7 @@ export function SmartSuggestionCard({
               Saran Pintar Hari Ini
             </h2>
             <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-              Coach Proaktif AI
+              Gemini 3.5 Flash-Lite
             </span>
           </div>
 

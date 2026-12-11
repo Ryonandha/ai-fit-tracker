@@ -133,10 +133,35 @@ export const analyzedMealSchema = z.object({
 export const analyzedWorkoutSchema = z.object({
   exerciseName: z
     .string()
-    .describe("Nama gerakan atau sesi latihan yang rapi dalam Bahasa Indonesia"),
+    .describe(
+      'Judul latihan deskriptif dalam Bahasa Indonesia, sertakan jarak & kecepatan/pace serta nama aplikasi bila tersedia (contoh: "Bersepeda (6,25 km • 14,8 km/j - Strava)" atau "Lari (5,0 km)")'
+    ),
   category: z
     .enum(["STRENGTH", "CARDIO", "MOBILITY"])
-    .describe("Kategori latihan: STRENGTH, CARDIO, atau MOBILITY"),
+    .describe("Kategori latihan: CARDIO, STRENGTH, atau MOBILITY"),
+  distanceKm: z
+    .number()
+    .min(0)
+    .max(500)
+    .nullable()
+    .optional()
+    .describe(
+      "Jarak tempuh dalam kilometer (km) jika tersedia pada screenshot/teks, atau null jika tidak berbasis jarak"
+    ),
+  durationMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(600)
+    .describe("Durasi latihan / moving time dalam menit (bilangan bulat)"),
+  caloriesBurned: z
+    .number()
+    .int()
+    .min(0)
+    .max(5000)
+    .describe(
+      "Kalori terbakar (kkal, bilangan bulat) dari screenshot atau dihitung dengan rumus MET berdasarkan berat badan pengguna"
+    ),
   sets: z
     .number()
     .int()
@@ -150,7 +175,9 @@ export const analyzedWorkoutSchema = z.object({
     .min(1)
     .max(500)
     .nullable()
-    .describe("Jumlah repetisi per set (WAJIB null jika category CARDIO atau MOBILITY)"),
+    .describe(
+      "Jumlah repetisi per set (WAJIB null jika category CARDIO atau MOBILITY)"
+    ),
   weightKg: z
     .number()
     .min(0)
@@ -159,24 +186,10 @@ export const analyzedWorkoutSchema = z.object({
     .describe(
       "Beban eksternal dalam kg (WAJIB null jika category CARDIO, MOBILITY, atau latihan bodyweight)"
     ),
-  durationMinutes: z
-    .number()
-    .int()
-    .min(1)
-    .max(600)
-    .describe("Estimasi durasi latihan dalam menit"),
-  caloriesBurned: z
-    .number()
-    .int()
-    .min(0)
-    .max(5000)
-    .describe(
-      "Estimasi kalori terbakar (kkal) berdasarkan berat badan pengguna dan intensitas aktivitas"
-    ),
   note: z
     .string()
     .describe(
-      "Penjelasan singkat 1 kalimat dalam Bahasa Indonesia terkait dasar estimasi kalori berdasarkan berat badan pengguna"
+      "Ringkasan singkat 1 kalimat dalam Bahasa Indonesia yang mengonfirmasi metrik terekstrak (jarak, durasi, pace/kecepatan, atau dasar estimasi kalori berdasarkan berat badan)"
     ),
 });
 

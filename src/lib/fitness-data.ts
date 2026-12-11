@@ -17,8 +17,12 @@ import {
   getMealTypeLabel,
   getWorkoutCategoryLabel,
   MealTypeValue,
+  QUICK_CARDIO_PRESETS,
+  QUICK_WORKOUT_PRESETS,
   WorkoutCategoryValue,
 } from "@/lib/nutrition";
+
+export { QUICK_CARDIO_PRESETS, QUICK_WORKOUT_PRESETS };
 
 export interface SerializedProfile {
   id: string;
