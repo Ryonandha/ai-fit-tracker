@@ -34,6 +34,7 @@ import {
 import { MealModal } from "@/components/MealModal";
 import { PlanGeneratorCard } from "@/components/PlanGeneratorCard";
 import { ProgressRing } from "@/components/ProgressRing";
+import { SmartSuggestionCard } from "@/components/SmartSuggestionCard";
 import { WorkoutModal } from "@/components/WorkoutModal";
 import { shiftDateKey } from "@/lib/date";
 import type { FitnessContextSnapshot } from "@/lib/fitness-data";
@@ -634,6 +635,14 @@ export function DashboardClient({
         </div>
       </section>
 
+      {/* Kartu Proaktif: Saran Pintar Hari Ini */}
+      <SmartSuggestionCard
+        snapshot={snapshot}
+        liveWaterMl={waterMl}
+        liveSleepHours={sleepHours}
+        onSuccessMessage={(msg) => showToast("success", msg)}
+      />
+
       {/* Log Makanan & Log Latihan */}
       <section className="grid gap-6 lg:grid-cols-2">
         {/* Kolom Log Makanan */}
@@ -900,6 +909,7 @@ export function DashboardClient({
         open={workoutModalOpen}
         onClose={() => setWorkoutModalOpen(false)}
         dateKey={dateKey}
+        userWeightKg={profile.weightKg}
         onSuccessMessage={(msg) => showToast("success", msg)}
       />
     </div>

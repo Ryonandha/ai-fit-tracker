@@ -66,8 +66,22 @@ Susun rencana makanan dan latihan terstruktur yang realistis dalam Bahasa Indone
       temperature: 0.6,
     });
 
+    const normalizedPlan = {
+      ...object,
+      recommendedWorkouts: object.recommendedWorkouts.map((w) =>
+        w.category === "STRENGTH"
+          ? w
+          : {
+              ...w,
+              sets: null,
+              reps: null,
+              weightKg: null,
+            }
+      ),
+    };
+
     return NextResponse.json({
-      plan: object,
+      plan: normalizedPlan,
       dateKey: snapshot.dateKey,
       formattedDate: snapshot.formattedDate,
       generatedAt: new Date().toISOString(),

@@ -314,8 +314,8 @@ export const QUICK_WORKOUT_PRESETS: Array<{
   {
     exerciseName: "Full-Body Mobility & Stretching",
     category: "MOBILITY",
-    sets: 2,
-    reps: 12,
+    sets: null,
+    reps: null,
     weightKg: null,
     durationMinutes: 20,
     caloriesBurned: 75,

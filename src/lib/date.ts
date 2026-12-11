@@ -71,3 +71,38 @@ export function formatShortIndonesianDate(dateKey: string): string {
     timeZone: "UTC",
   }).format(date);
 }
+
+/**
+ * Mengembalikan jam lokal Indonesia (WIB / Asia/Jakarta) serta waktu makan bawaan sesuai jam saat ini.
+ */
+export function getCurrentWibTimeInfo(): {
+  hour: number;
+  formattedTime: string;
+  defaultMealType: "SARAPAN" | "MAKAN_SIANG" | "MAKAN_MALAM" | "CAMILAN";
+} {
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: INDONESIA_TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "12");
+  const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
+  const formattedTime = `${String(hour).padStart(2, "0")}:${minute} WIB`;
+
+  let defaultMealType: "SARAPAN" | "MAKAN_SIANG" | "MAKAN_MALAM" | "CAMILAN" =
+    "MAKAN_SIANG";
+  if (hour >= 4 && hour <= 10) {
+    defaultMealType = "SARAPAN";
+  } else if (hour >= 11 && hour <= 14) {
+    defaultMealType = "MAKAN_SIANG";
+  } else if (hour >= 18 && hour <= 21) {
+    defaultMealType = "MAKAN_MALAM";
+  } else {
+    defaultMealType = "CAMILAN";
+  }
+
+  return { hour, formattedTime, defaultMealType };
+}

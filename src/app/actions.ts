@@ -196,15 +196,19 @@ export async function addWorkoutEntryAction(
     const dateKey = normalizeDateKey(parsed.dateKey);
     const dailyLog = await getOrCreateDailyLogRecord(dateKey);
 
+    const isStrength = parsed.category === "STRENGTH";
+
     await prisma.workoutEntry.create({
       data: {
         dailyLogId: dailyLog.id,
         exerciseName: parsed.exerciseName,
         category: parsed.category,
-        sets: parsed.sets ?? null,
-        reps: parsed.reps ?? null,
+        sets: isStrength ? (parsed.sets ?? null) : null,
+        reps: isStrength ? (parsed.reps ?? null) : null,
         weightKg:
-          parsed.weightKg !== undefined && parsed.weightKg !== null
+          isStrength &&
+          parsed.weightKg !== undefined &&
+          parsed.weightKg !== null
             ? Number(parsed.weightKg.toFixed(1))
             : null,
         durationMinutes: parsed.durationMinutes ?? null,
@@ -372,19 +376,24 @@ export async function saveGeneratedPlanAction(
 
       if (parsed.workouts.length > 0) {
         await tx.workoutEntry.createMany({
-          data: parsed.workouts.map((workout) => ({
-            dailyLogId: dailyLog.id,
-            exerciseName: workout.exerciseName,
-            category: workout.category,
-            sets: workout.sets ?? null,
-            reps: workout.reps ?? null,
-            weightKg:
-              workout.weightKg !== null && workout.weightKg !== undefined
-                ? Number(workout.weightKg.toFixed(1))
-                : null,
-            durationMinutes: workout.durationMinutes ?? null,
-            caloriesBurned: Math.round(workout.caloriesBurned),
-          })),
+          data: parsed.workouts.map((workout) => {
+            const isStrength = workout.category === "STRENGTH";
+            return {
+              dailyLogId: dailyLog.id,
+              exerciseName: workout.exerciseName,
+              category: workout.category,
+              sets: isStrength ? (workout.sets ?? null) : null,
+              reps: isStrength ? (workout.reps ?? null) : null,
+              weightKg:
+                isStrength &&
+                workout.weightKg !== null &&
+                workout.weightKg !== undefined
+                  ? Number(workout.weightKg.toFixed(1))
+                  : null,
+              durationMinutes: workout.durationMinutes ?? null,
+              caloriesBurned: Math.round(workout.caloriesBurned),
+            };
+          }),
         });
       }
     });
