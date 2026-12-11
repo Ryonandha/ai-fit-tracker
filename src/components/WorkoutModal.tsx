@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { addWorkoutEntryAction } from "@/app/actions";
+import { compressImageToDataUrl } from "@/lib/image-client";
 import {
   calculateCardioByDistance,
   CardioActivityKind,
@@ -34,53 +35,6 @@ interface WorkoutModalProps {
   dateKey: string;
   userWeightKg?: number;
   onSuccessMessage?: (message: string) => void;
-}
-
-/**
- * Mengonversi & mengompres screenshot Strava/smartwatch menjadi data URL base64 yang cepat dikirim.
- */
-async function fileToCompressedDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(objectUrl);
-      const maxDimension = 1440;
-      let { width, height } = img;
-      if (width > maxDimension || height > maxDimension) {
-        if (width >= height) {
-          height = Math.round((height * maxDimension) / width);
-          width = maxDimension;
-        } else {
-          width = Math.round((width * maxDimension) / height);
-          height = maxDimension;
-        }
-      }
-
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error("Gagal membaca file gambar."));
-        reader.readAsDataURL(file);
-        return;
-      }
-
-      ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL("image/jpeg", 0.85));
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("Gagal membaca screenshot."));
-      reader.readAsDataURL(file);
-    };
-    img.src = objectUrl;
-  });
 }
 
 function inferCardioKindFromName(name: string): CardioActivityKind | null {
@@ -300,7 +254,7 @@ export function WorkoutModal({
     try {
       let imageBase64: string | undefined;
       if (selectedFile) {
-        imageBase64 = await fileToCompressedDataUrl(selectedFile);
+        imageBase64 = await compressImageToDataUrl(selectedFile, 1280, 0.8);
       }
 
       const res = await fetch("/api/analyze-workout", {

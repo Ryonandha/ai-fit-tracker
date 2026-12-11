@@ -14,6 +14,7 @@ import {
   Zap,
 } from "lucide-react";
 import { addMealEntryAction } from "@/app/actions";
+import { compressImageToDataUrl } from "@/lib/image-client";
 import {
   MEAL_TYPE_OPTIONS,
   MealTypeValue,
@@ -26,65 +27,6 @@ interface MealModalProps {
   onClose: () => void;
   dateKey: string;
   onSuccessMessage?: (message: string) => void;
-}
-
-/**
- * Mengompres foto kamera ponsel agar unggahan cepat dan aman dari batas ukuran payload serverless.
- */
-async function compressImageForUpload(file: File): Promise<File> {
-  if (typeof window === "undefined" || file.size <= 900 * 1024) {
-    return file;
-  }
-
-  return new Promise((resolve) => {
-    const objectUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(objectUrl);
-      const maxDimension = 1280;
-      let { width, height } = img;
-      if (width > maxDimension || height > maxDimension) {
-        if (width >= height) {
-          height = Math.round((height * maxDimension) / width);
-          width = maxDimension;
-        } else {
-          width = Math.round((width * maxDimension) / height);
-          height = maxDimension;
-        }
-      }
-
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        resolve(file);
-        return;
-      }
-
-      ctx.drawImage(img, 0, 0, width, height);
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) {
-            resolve(file);
-            return;
-          }
-          resolve(
-            new File([blob], "foto-makanan.jpg", {
-              type: "image/jpeg",
-            })
-          );
-        },
-        "image/jpeg",
-        0.82
-      );
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      resolve(file);
-    };
-    img.src = objectUrl;
-  });
 }
 
 export function MealModal({
@@ -170,18 +112,18 @@ export function MealModal({
     setError(null);
 
     try {
-      const formData = new FormData();
-      if (aiQuery.trim()) {
-        formData.append("description", aiQuery.trim());
-      }
+      let imageBase64: string | undefined;
       if (selectedFile) {
-        const readyFile = await compressImageForUpload(selectedFile);
-        formData.append("image", readyFile);
+        imageBase64 = await compressImageToDataUrl(selectedFile, 1280, 0.8);
       }
 
       const res = await fetch("/api/analyze-meal", {
         method: "POST",
-        body: formData,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: aiQuery.trim() || undefined,
+          imageBase64,
+        }),
       });
 
       const payload = (await res.json()) as {

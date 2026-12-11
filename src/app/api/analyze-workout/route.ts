@@ -1,6 +1,11 @@
 import { generateObject } from "ai";
 import { NextResponse } from "next/server";
 import { getGeminiApiKey, getGeminiModel } from "@/lib/ai";
+import {
+  parseImageFile,
+  parseImageInput,
+  type ParsedImageBinary,
+} from "@/lib/image-server";
 import { getGoalLabel, type FitnessGoalType } from "@/lib/nutrition";
 import { analyzedWorkoutSchema } from "@/lib/plan-schema";
 import { prisma } from "@/lib/prisma";
@@ -8,34 +13,7 @@ import { prisma } from "@/lib/prisma";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB
 const DEFAULT_WEIGHT_KG = 60;
-
-function extractImageFromDataUrl(input: string, fallbackMime = "image/jpeg"): {
-  image: string;
-  mediaType: string;
-  approxBytes: number;
-} {
-  const trimmed = input.trim();
-  const dataUrlMatch = trimmed.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (dataUrlMatch) {
-    const mediaType = dataUrlMatch[1];
-    const base64Body = dataUrlMatch[2];
-    const approxBytes = Math.floor((base64Body.length * 3) / 4);
-    return {
-      image: trimmed,
-      mediaType,
-      approxBytes,
-    };
-  }
-
-  const approxBytes = Math.floor((trimmed.length * 3) / 4);
-  return {
-    image: `data:${fallbackMime};base64,${trimmed}`,
-    mediaType: fallbackMime,
-    approxBytes,
-  };
-}
 
 async function fetchUserProfileMetrics(): Promise<{
   weightKg: number;
@@ -59,7 +37,10 @@ async function fetchUserProfileMetrics(): Promise<{
       };
     }
   } catch (err) {
-    console.warn("[POST /api/analyze-workout] Gagal membaca UserProfile, menggunakan berat fallback 60 kg:", err);
+    console.warn(
+      "[POST /api/analyze-workout] Gagal membaca UserProfile, menggunakan berat fallback 60 kg:",
+      err
+    );
   }
 
   return {
@@ -84,8 +65,7 @@ export async function POST(req: Request) {
     }
 
     let description = "";
-    let imageDataUrl: string | null = null;
-    let imageMediaType = "image/jpeg";
+    let parsedImage: ParsedImageBinary | null = null;
 
     const contentType = req.headers.get("content-type") ?? "";
 
@@ -98,24 +78,19 @@ export async function POST(req: Request) {
 
       const file = formData.get("image");
       if (file instanceof File && file.size > 0) {
-        if (!file.type.startsWith("image/")) {
+        try {
+          parsedImage = await parseImageFile(file);
+        } catch (err) {
           return NextResponse.json(
             {
               error:
-                "File yang diunggah harus berupa gambar screenshot (JPG, PNG, atau WebP).",
+                err instanceof Error
+                  ? err.message
+                  : "File screenshot tidak valid.",
             },
             { status: 400 }
           );
         }
-        if (file.size > MAX_IMAGE_BYTES) {
-          return NextResponse.json(
-            { error: "Ukuran screenshot terlalu besar. Maksimal 8 MB." },
-            { status: 400 }
-          );
-        }
-        const buffer = Buffer.from(await file.arrayBuffer());
-        imageMediaType = file.type || "image/jpeg";
-        imageDataUrl = `data:${imageMediaType};base64,${buffer.toString("base64")}`;
       }
     } else {
       const body = (await req.json()) as {
@@ -136,22 +111,23 @@ export async function POST(req: Request) {
             : "";
 
       if (rawImage.trim().length > 0) {
-        const parsed = extractImageFromDataUrl(
-          rawImage,
-          body.mimeType || "image/jpeg"
-        );
-        if (parsed.approxBytes > MAX_IMAGE_BYTES) {
+        try {
+          parsedImage = parseImageInput(rawImage, body.mimeType || "image/jpeg");
+        } catch (err) {
           return NextResponse.json(
-            { error: "Ukuran screenshot terlalu besar. Maksimal 8 MB." },
+            {
+              error:
+                err instanceof Error
+                  ? err.message
+                  : "Data screenshot tidak valid.",
+            },
             { status: 400 }
           );
         }
-        imageDataUrl = parsed.image;
-        imageMediaType = parsed.mediaType;
       }
     }
 
-    if (!description && !imageDataUrl) {
+    if (!description && !parsedImage) {
       return NextResponse.json(
         {
           error:
@@ -188,19 +164,20 @@ ${userMetrics.heightCm ? `- Tinggi Badan: ${userMetrics.heightCm} cm\n` : ""}${u
 5. **Tulis \`note\`** sebagai 1 kalimat ringkas dalam Bahasa Indonesia yang mengonfirmasi metrik yang diekstrak (contoh: *"Terekstrak dari screenshot Strava: bersepeda 6,25 km selama 25 menit (14,8 km/j), estimasi 175 kkal untuk berat badan ${userMetrics.weightKg} kg."*).`;
 
     const userTextPrompt =
-      imageDataUrl && description
+      parsedImage && description
         ? `Analisis screenshot latihan ini beserta keterangan pengguna: "${description}". Ekstrak jenis latihan, jarak (km), durasi (menit), dan kalori terbakar yang akurat untuk berat badan ${userMetrics.weightKg} kg.`
-        : imageDataUrl
+        : parsedImage
           ? `Analisis screenshot ringkasan latihan ini (Strava/smartwatch). Ekstrak jenis olahraga, jarak (km), moving time/durasi (menit), pace/kecepatan, serta kalori terbakar (gunakan rumus MET dengan berat badan ${userMetrics.weightKg} kg jika kalori tidak tampil di layar).`
           : `Analisis aktivitas latihan berikut: "${description}". Hitung jarak (jika disebut), durasi (menit), dan kalori terbakar akurat untuk berat badan ${userMetrics.weightKg} kg.`;
 
-    const contentParts = imageDataUrl
+    // Kirim Buffer biner secara langsung agar tidak melewati URL downloader / undici
+    const contentParts = parsedImage
       ? [
           { type: "text" as const, text: userTextPrompt },
           {
             type: "image" as const,
-            image: imageDataUrl,
-            mediaType: imageMediaType,
+            image: parsedImage.image,
+            mediaType: parsedImage.mediaType,
           },
         ]
       : [{ type: "text" as const, text: userTextPrompt }];

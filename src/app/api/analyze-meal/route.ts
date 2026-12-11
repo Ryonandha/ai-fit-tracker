@@ -2,23 +2,15 @@ import { generateObject } from "ai";
 import { NextResponse } from "next/server";
 import { getGeminiApiKey, getGeminiModel } from "@/lib/ai";
 import { getCurrentWibTimeInfo } from "@/lib/date";
+import {
+  parseImageFile,
+  parseImageInput,
+  type ParsedImageBinary,
+} from "@/lib/image-server";
 import { analyzedMealSchema } from "@/lib/plan-schema";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB
-
-function parseDataUrl(dataUrl: string): {
-  bytes: Uint8Array;
-  mediaType: string;
-} | null {
-  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (!match) return null;
-  const mediaType = match[1];
-  const bytes = Buffer.from(match[2], "base64");
-  return { bytes, mediaType };
-}
 
 export async function POST(req: Request) {
   try {
@@ -33,8 +25,7 @@ export async function POST(req: Request) {
     }
 
     let description = "";
-    let imageBytes: Uint8Array | null = null;
-    let imageMediaType = "image/jpeg";
+    let parsedImage: ParsedImageBinary | null = null;
 
     const contentType = req.headers.get("content-type") ?? "";
 
@@ -47,49 +38,51 @@ export async function POST(req: Request) {
 
       const file = formData.get("image");
       if (file instanceof File && file.size > 0) {
-        if (!file.type.startsWith("image/")) {
+        try {
+          parsedImage = await parseImageFile(file);
+        } catch (err) {
           return NextResponse.json(
-            { error: "File yang diunggah harus berupa gambar (JPG, PNG, atau WebP)." },
+            {
+              error:
+                err instanceof Error ? err.message : "File gambar tidak valid.",
+            },
             { status: 400 }
           );
         }
-        if (file.size > MAX_IMAGE_BYTES) {
-          return NextResponse.json(
-            { error: "Ukuran foto terlalu besar. Maksimal 8 MB." },
-            { status: 400 }
-          );
-        }
-        const arrayBuffer = await file.arrayBuffer();
-        imageBytes = new Uint8Array(arrayBuffer);
-        imageMediaType = file.type || "image/jpeg";
       }
     } else {
       const body = (await req.json()) as {
         description?: string;
         imageBase64?: string;
+        image?: string;
         mimeType?: string;
       };
-      description = typeof body.description === "string" ? body.description.trim() : "";
+      description =
+        typeof body.description === "string" ? body.description.trim() : "";
 
-      if (typeof body.imageBase64 === "string" && body.imageBase64.trim().length > 0) {
-        const parsed = parseDataUrl(body.imageBase64.trim());
-        if (parsed) {
-          imageBytes = parsed.bytes;
-          imageMediaType = parsed.mediaType;
-        } else {
-          imageBytes = Buffer.from(body.imageBase64.trim(), "base64");
-          imageMediaType = body.mimeType || "image/jpeg";
-        }
-        if (imageBytes.byteLength > MAX_IMAGE_BYTES) {
+      const rawImage =
+        typeof body.imageBase64 === "string"
+          ? body.imageBase64
+          : typeof body.image === "string"
+            ? body.image
+            : "";
+
+      if (rawImage.trim().length > 0) {
+        try {
+          parsedImage = parseImageInput(rawImage, body.mimeType || "image/jpeg");
+        } catch (err) {
           return NextResponse.json(
-            { error: "Ukuran foto terlalu besar. Maksimal 8 MB." },
+            {
+              error:
+                err instanceof Error ? err.message : "Data gambar tidak valid.",
+            },
             { status: 400 }
           );
         }
       }
     }
 
-    if (!description && !imageBytes) {
+    if (!description && !parsedImage) {
       return NextResponse.json(
         {
           error:
@@ -110,19 +103,20 @@ export async function POST(req: Request) {
 4. Tulis \`name\` dan \`note\` (maksimal 1 kalimat ringkas dan informatif) sepenuhnya dalam **Bahasa Indonesia** yang natural.`;
 
     const userTextPrompt =
-      imageBytes && description
+      parsedImage && description
         ? `Analisis foto makanan ini bersama keterangan pengguna: "${description}". Hitung estimasi kalori, protein, karbohidrat, lemak, waktu makan, dan catatan singkat 1 kalimat.`
-        : imageBytes
+        : parsedImage
           ? "Analisis seluruh makanan/minuman yang tampak pada foto ini. Estimasi ukuran porsi yang terlihat lalu hitung total kalori, protein, karbohidrat, lemak, waktu makan, dan catatan singkat 1 kalimat."
           : `Analisis menu makanan berikut: "${description}". Hitung estimasi total kalori, protein, karbohidrat, lemak, waktu makan, dan catatan singkat 1 kalimat.`;
 
-    const contentParts = imageBytes
+    // Kirim Buffer biner secara langsung agar tidak melewati URL downloader / undici
+    const contentParts = parsedImage
       ? [
           { type: "text" as const, text: userTextPrompt },
           {
             type: "image" as const,
-            image: imageBytes,
-            mediaType: imageMediaType,
+            image: parsedImage.image,
+            mediaType: parsedImage.mediaType,
           },
         ]
       : [{ type: "text" as const, text: userTextPrompt }];
