@@ -1,9 +1,15 @@
 import { generateObject } from "ai";
 import { NextResponse } from "next/server";
 import { getGeminiApiKey, getGeminiModel } from "@/lib/ai";
+import { getCurrentWibTimeInfo } from "@/lib/date";
 import { dailyPlanSchema } from "@/lib/plan-schema";
 import { buildCoachSystemPrompt, getFitnessSnapshot } from "@/lib/fitness-data";
-import { getGoalLabel, getMealTypeLabel } from "@/lib/nutrition";
+import {
+  getFitnessLevelLabel,
+  getGoalLabel,
+  getMealTypeLabel,
+  getWorkoutEnvironmentLabel,
+} from "@/lib/nutrition";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -36,6 +42,7 @@ export async function POST(req: Request) {
 
     const snapshot = await getFitnessSnapshot(dateKey);
     const { profile, dailyLog, summary } = snapshot;
+    const { formattedTime, timeOfDay } = getCurrentWibTimeInfo();
 
     const loggedMealTypes = dailyLog.meals
       .map((m) => getMealTypeLabel(m.mealType))
@@ -43,15 +50,17 @@ export async function POST(req: Request) {
 
     const systemPrompt = `${buildCoachSystemPrompt(snapshot)}
 
-### TUGAS KHUSUS GENERATOR RENCANA 1 HARI:
+### TUGAS KHUSUS GENERATOR RENCANA 1 HARI (${timeOfDay}, ${formattedTime}):
 Susun rencana makanan dan latihan terstruktur yang realistis dalam Bahasa Indonesia untuk MELENGKAPI sisa hari ini.
 - Total kalori dari semua rekomendasi makanan harus mendekati sisa kalori hari ini (${Math.max(0, summary.remainingCalories)} kkal). Jika sisa kalori <= 200 kkal atau sudah melebihi target, berikan 1 camilan ringan rendah kalori/tinggi protein atau minuman pemulihan agar tidak makin surplus.
-- Prioritaskan pemenuhan sisa protein (${Math.max(0, summary.remainingProtein)}g), sisa karbohidrat (${Math.max(0, summary.remainingCarbs)}g), dan sisa lemak (${Math.max(0, summary.remainingFat)}g).
-- Pilih waktu makan (mealType) yang belum terisi atau paling masuk akal mengingat yang sudah dicatat: ${loggedMealTypes || "Belum ada makanan dicatat"}.
-- Sesuaikan kategori dan intensitas latihan dengan status tidur:
-  - Jika tidur < 6 jam (${summary.sleepHours} jam): WAJIB utamakan MOBILITY atau CARDIO intensitas ringan dan kurangi beban/volume berat demi pemulihan.
-  - Jika tidur 6–6.9 jam: Intensitas sedang, fokus teknik bersih.
-  - Jika tidur >= 7 jam atau belum dicatat: Sesuaikan optimal dengan tujuan ${getGoalLabel(profile.goal)}.
+- Prioritaskan pemenuhan sisa protein (${Math.max(0, summary.remainingProtein)}g), sisa karbohidrat (${Math.max(0, summary.remainingCarbs)}g), dan sisa lemak (${Math.max(0, summary.remainingFat)}g), sambil menghargai kebiasaan (${profile.habitTags || "standar"}) dan WAJIB patuhi pantangan/alergi (${profile.dietaryNotes || "tidak ada"}).
+- Pilih waktu makan (mealType) yang sesuai dengan waktu saat ini (${timeOfDay}) dan belum terisi: ${loggedMealTypes || "Belum ada makanan dicatat"}.
+- WAJIB sesuaikan kategori, alat, dan intensitas latihan dengan pengalaman **${getFitnessLevelLabel(profile.fitnessLevel)}**, lokasi/alat **${getWorkoutEnvironmentLabel(profile.workoutEnvironment)}**, durasi ideal **${profile.preferredDurationMin} menit**, dan status tidur (${summary.sleepHours > 0 ? `${summary.sleepHours} jam` : "belum dicatat"}):
+  - Jika tidur < 6 jam: WAJIB utamakan MOBILITY atau CARDIO intensitas ringan demi pemulihan.
+  - Jika pengalaman BEGINNER: utamakan gerakan low-impact progresif yang ramah pemula.
+  - Jika pengalaman INTERMEDIATE: latihan progresif menengah terukur sesuai alat.
+  - Jika pengalaman ADVANCED: program hipertrofi/endurance terstruktur dengan volume dan intensitas jelas sesuai alat.
+- ATURAN KETAT: Untuk kategori CARDIO atau MOBILITY, isi sets, reps, dan weightKg dengan null.
 - Pastikan seluruh teks (nama makanan, alasan, nama latihan, catatan, ringkasan) 100% dalam Bahasa Indonesia.`;
 
     const prompt = focusNote

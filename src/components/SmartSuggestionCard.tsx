@@ -3,7 +3,9 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
+  BatteryLow,
   Check,
+  Clock,
   Droplets,
   Dumbbell,
   Flame,
@@ -12,13 +14,18 @@ import {
   Plus,
   Sparkles,
   Utensils,
+  Zap,
 } from "lucide-react";
 import { saveGeneratedPlanAction } from "@/app/actions";
 import type { FitnessContextSnapshot } from "@/lib/fitness-data";
 import {
+  CURRENT_CONDITION_OPTIONS,
+  CurrentConditionType,
+  getFitnessLevelLabel,
   getGoalShortLabel,
   getMealTypeLabel,
   getWorkoutCategoryLabel,
+  getWorkoutEnvironmentLabel,
 } from "@/lib/nutrition";
 import type {
   GeneratedMealItem,
@@ -43,6 +50,10 @@ export function SmartSuggestionCard({
   const router = useRouter();
   const { dateKey, profile, dailyLog, summary } = snapshot;
 
+  const [currentCondition, setCurrentCondition] =
+    useState<CurrentConditionType>(() =>
+      liveSleepHours > 0 && liveSleepHours < 6 ? "TIRED" : "FIT"
+    );
   const [activeMode, setActiveMode] = useState<"meal" | "workout" | null>(null);
   const [loadingMode, setLoadingMode] = useState<"meal" | "workout" | null>(
     null
@@ -73,7 +84,7 @@ export function SmartSuggestionCard({
       const res = await fetch("/api/smart-suggestion", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type, dateKey }),
+        body: JSON.stringify({ type, dateKey, currentCondition }),
       });
 
       const payload = (await res.json()) as {
@@ -185,12 +196,18 @@ export function SmartSuggestionCard({
           : `lebih ${Math.abs(summary.remainingCalories)} kkal`
       } & protein ${Math.max(0, summary.remainingProtein)}g — cocok untuk merencanakan makan atau sesi latihan berikutnya.`;
     }
-    return `Target ${getGoalShortLabel(profile.goal)} hari ini: ${profile.dailyCalories.toLocaleString("id-ID")} kkal & ${profile.proteinGrams}g protein. Minta saran cepat menu atau olahraga sesuai kondisimu sekarang.`;
+    return `Target ${getGoalShortLabel(profile.goal)} hari ini: ${profile.dailyCalories.toLocaleString("id-ID")} kkal & ${profile.proteinGrams}g protein (${getFitnessLevelLabel(profile.fitnessLevel)} · ${getWorkoutEnvironmentLabel(profile.workoutEnvironment)}).`;
   })();
+
+  const conditionIcon = (value: CurrentConditionType) => {
+    if (value === "FIT") return <Zap className="h-3.5 w-3.5" />;
+    if (value === "TIRED") return <BatteryLow className="h-3.5 w-3.5" />;
+    return <Clock className="h-3.5 w-3.5" />;
+  };
 
   return (
     <section className="overflow-hidden rounded-3xl border border-emerald-200/90 bg-gradient-to-br from-white via-emerald-50/40 to-teal-50/40 p-5 shadow-xs sm:p-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-slate-950 text-emerald-400">
@@ -275,6 +292,39 @@ export function SmartSuggestionCard({
         </div>
       </div>
 
+      {/* Bar Quick-Selector: Kondisi Sekarang */}
+      <div className="mt-4 flex flex-col gap-2 rounded-2xl border border-emerald-200/70 bg-white/85 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+          Kondisi Sekarang:
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {CURRENT_CONDITION_OPTIONS.map((option) => {
+            const selected = currentCondition === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setCurrentCondition(option.value)}
+                disabled={loadingMode !== null}
+                title={option.description}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+                  selected
+                    ? option.value === "TIRED"
+                      ? "border-amber-500 bg-amber-500 text-white shadow-2xs"
+                      : option.value === "SHORT_TIME"
+                        ? "border-indigo-600 bg-indigo-600 text-white shadow-2xs"
+                        : "border-emerald-600 bg-emerald-600 text-white shadow-2xs"
+                    : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white"
+                }`}
+              >
+                {conditionIcon(option.value)}
+                <span>{option.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {error && (
         <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
           {error}
@@ -288,8 +338,8 @@ export function SmartSuggestionCard({
             <Loader2 className="h-4 w-4 animate-spin" />
             <span>
               {loadingMode === "meal"
-                ? "Gemini sedang menyesuaikan menu Indonesia dengan sisa kalori, protein, dan aktivitasmu..."
-                : "Gemini sedang menyesuaikan sesi latihan dengan riwayat olahraga, tidur, dan targetmu..."}
+                ? "Gemini sedang menyesuaikan menu Indonesia dengan waktu saat ini, kebiasaan, dan sisa makromu..."
+                : "Gemini sedang menyesuaikan sesi latihan dengan level pengalaman, alat, kondisi energi, dan tidurmu..."}
             </span>
           </div>
           <div className="h-3 w-3/4 animate-pulse rounded-full bg-slate-200" />

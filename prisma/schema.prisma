@@ -40,20 +40,33 @@ enum WorkoutCategory {
 }
 
 model UserProfile {
-  id             String        @id @default(cuid())
-  name           String
-  gender         Gender        @default(MALE)
-  age            Int
-  heightCm       Float
-  weightKg       Float
-  targetWeightKg Float
-  activityLevel  ActivityLevel @default(MODERATE)
-  goal           FitnessGoal   @default(MAINTAIN)
-  dailyCalories  Int
-  proteinGrams   Int
-  carbsGrams     Int
-  fatGrams       Int
-  updatedAt      DateTime      @updatedAt
+  id                   String        @id @default(cuid())
+  name                 String
+  gender               Gender        @default(MALE)
+  age                  Int
+  heightCm             Float
+  weightKg             Float
+  targetWeightKg       Float
+  activityLevel        ActivityLevel @default(MODERATE)
+  goal                 FitnessGoal   @default(MAINTAIN)
+  fitnessLevel         String        @default("BEGINNER")
+  workoutEnvironment   String        @default("HOME_NO_EQUIPMENT")
+  preferredDurationMin Int           @default(30)
+  habitTags            String        @default("")
+  dietaryNotes         String        @default("")
+  dailyCalories        Int
+  proteinGrams         Int
+  carbsGrams           Int
+  fatGrams             Int
+  updatedAt            DateTime      @updatedAt
+}
+
+model WeightLog {
+  id        String   @id @default(cuid())
+  date      String   @unique
+  weightKg  Float
+  note      String?
+  createdAt DateTime @default(now())
 }
 
 model DailyLog {

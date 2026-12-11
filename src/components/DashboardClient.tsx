@@ -5,11 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  Award,
   Bot,
   Calendar,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Droplets,
   Dumbbell,
   Flame,
@@ -26,6 +28,8 @@ import {
 } from "lucide-react";
 import {
   adjustWaterIntakeAction,
+  copyYesterdayMealsAction,
+  copyYesterdayWorkoutsAction,
   deleteMealEntryAction,
   deleteWorkoutEntryAction,
   updateDailyNotesAction,
@@ -35,10 +39,12 @@ import { MealModal } from "@/components/MealModal";
 import { PlanGeneratorCard } from "@/components/PlanGeneratorCard";
 import { ProgressRing } from "@/components/ProgressRing";
 import { SmartSuggestionCard } from "@/components/SmartSuggestionCard";
+import { WeightTrendCard } from "@/components/WeightTrendCard";
 import { WorkoutModal } from "@/components/WorkoutModal";
 import { shiftDateKey } from "@/lib/date";
 import type { FitnessContextSnapshot } from "@/lib/fitness-data";
 import {
+  calculateDailyWellnessScore,
   getGoalShortLabel,
   getMealTypeLabel,
   getSleepRecoveryStatus,
@@ -55,8 +61,19 @@ export function DashboardClient({
   todayDateKey,
 }: DashboardClientProps) {
   const router = useRouter();
-  const { profile, dailyLog, summary, dateKey, formattedDate, dbConnected, dbError } =
-    snapshot;
+  const {
+    profile,
+    dailyLog,
+    summary,
+    weightLogs,
+    streakDays,
+    yesterdayMealCount,
+    yesterdayWorkoutCount,
+    dateKey,
+    formattedDate,
+    dbConnected,
+    dbError,
+  } = snapshot;
 
   const [mealModalOpen, setMealModalOpen] = useState(false);
   const [workoutModalOpen, setWorkoutModalOpen] = useState(false);
@@ -74,6 +91,8 @@ export function DashboardClient({
   const [isWaterPending, startWaterTransition] = useTransition();
   const [isSleepPending, startSleepTransition] = useTransition();
   const [isNotesPending, startNotesTransition] = useTransition();
+  const [isCopyMealsPending, startCopyMealsTransition] = useTransition();
+  const [isCopyWorkoutsPending, startCopyWorkoutsTransition] = useTransition();
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Sinkronkan state lokal saat tanggal atau data server berubah
@@ -163,6 +182,32 @@ export function DashboardClient({
     showToast(result.success ? "success" : "error", result.message);
     if (result.success) router.refresh();
   };
+
+  const handleCopyYesterdayMeals = () => {
+    startCopyMealsTransition(async () => {
+      const result = await copyYesterdayMealsAction(dateKey);
+      showToast(result.success ? "success" : "error", result.message);
+      if (result.success) router.refresh();
+    });
+  };
+
+  const handleCopyYesterdayWorkouts = () => {
+    startCopyWorkoutsTransition(async () => {
+      const result = await copyYesterdayWorkoutsAction(dateKey);
+      showToast(result.success ? "success" : "error", result.message);
+      if (result.success) router.refresh();
+    });
+  };
+
+  const wellnessScore = calculateDailyWellnessScore({
+    consumedCalories: summary.consumedCalories,
+    targetCalories: profile.dailyCalories,
+    consumedProtein: summary.consumedProtein,
+    targetProtein: profile.proteinGrams,
+    waterMl,
+    waterTargetMl: summary.waterTargetMl,
+    sleepHours,
+  });
 
   const waterProgressPct = Math.min(
     100,
@@ -643,11 +688,109 @@ export function DashboardClient({
         onSuccessMessage={(msg) => showToast("success", msg)}
       />
 
+      {/* Skor Gaya Hidup Harian + Streak & Tren Berat Badan */}
+      <section className="grid gap-4 lg:grid-cols-12">
+        {/* Skor Gaya Hidup (0-100) & Badge Streak */}
+        <div className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                <Award className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-950">
+                  Skor Gaya Hidup Harian
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Kalori, protein, hidrasi &amp; tidur
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-3 py-1 text-xs font-extrabold tabular-nums text-orange-700 ring-1 ring-orange-200">
+              <Flame className="h-3.5 w-3.5 fill-orange-500 text-orange-500" />
+              {streakDays > 0
+                ? `${streakDays} Hari Streak`
+                : "Mulai Streak"}
+            </span>
+          </div>
+
+          <div className="my-4">
+            <div className="flex items-end justify-between gap-2">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-4xl font-extrabold tabular-nums text-slate-950">
+                  {wellnessScore.totalScore}
+                </span>
+                <span className="text-sm font-bold text-slate-400">/ 100</span>
+              </div>
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${wellnessScore.badgeClass}`}
+              >
+                {wellnessScore.label}
+              </span>
+            </div>
+
+            <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${wellnessScore.barClass}`}
+                style={{ width: `${wellnessScore.totalScore}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-4 gap-2 text-center">
+            <div className="rounded-xl bg-slate-50 p-2">
+              <p className="text-[10px] font-bold uppercase text-slate-400">
+                Kalori
+              </p>
+              <p className="mt-0.5 text-xs font-extrabold tabular-nums text-slate-800">
+                {wellnessScore.breakdown.calories}/25
+              </p>
+            </div>
+            <div className="rounded-xl bg-rose-50/70 p-2">
+              <p className="text-[10px] font-bold uppercase text-rose-500">
+                Protein
+              </p>
+              <p className="mt-0.5 text-xs font-extrabold tabular-nums text-rose-700">
+                {wellnessScore.breakdown.protein}/25
+              </p>
+            </div>
+            <div className="rounded-xl bg-sky-50/70 p-2">
+              <p className="text-[10px] font-bold uppercase text-sky-600">
+                Air
+              </p>
+              <p className="mt-0.5 text-xs font-extrabold tabular-nums text-sky-700">
+                {wellnessScore.breakdown.water}/25
+              </p>
+            </div>
+            <div className="rounded-xl bg-indigo-50/70 p-2">
+              <p className="text-[10px] font-bold uppercase text-indigo-600">
+                Tidur
+              </p>
+              <p className="mt-0.5 text-xs font-extrabold tabular-nums text-indigo-700">
+                {wellnessScore.breakdown.sleep}/25
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Grafik Mini Tren Berat Badan & Catat Cepat */}
+        <div className="lg:col-span-7">
+          <WeightTrendCard
+            dateKey={dateKey}
+            currentWeightKg={profile.weightKg}
+            targetWeightKg={profile.targetWeightKg}
+            weightLogs={weightLogs}
+            onSuccessMessage={(msg) => showToast("success", msg)}
+            onErrorMessage={(msg) => showToast("error", msg)}
+          />
+        </div>
+      </section>
+
       {/* Log Makanan & Log Latihan */}
       <section className="grid gap-6 lg:grid-cols-2">
         {/* Kolom Log Makanan */}
         <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
             <div className="flex items-center gap-2.5">
               <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
                 <Utensils className="h-5 w-5" />
@@ -662,14 +805,37 @@ export function DashboardClient({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setMealModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white transition hover:bg-slate-800"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Tambah</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleCopyYesterdayMeals}
+                disabled={isCopyMealsPending || yesterdayMealCount === 0}
+                title={
+                  yesterdayMealCount > 0
+                    ? `Salin ${yesterdayMealCount} makanan dari kemarin`
+                    : "Belum ada catatan makanan di hari kemarin"
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isCopyMealsPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  Salin dari Kemarin
+                  {yesterdayMealCount > 0 ? ` (${yesterdayMealCount})` : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMealModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white transition hover:bg-slate-800"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Tambah</span>
+              </button>
+            </div>
           </div>
 
           {dailyLog.meals.length === 0 ? (
@@ -744,7 +910,7 @@ export function DashboardClient({
 
         {/* Kolom Log Latihan */}
         <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
             <div className="flex items-center gap-2.5">
               <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700">
                 <Dumbbell className="h-5 w-5" />
@@ -759,14 +925,39 @@ export function DashboardClient({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setWorkoutModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white transition hover:bg-slate-800"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Tambah</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleCopyYesterdayWorkouts}
+                disabled={isCopyWorkoutsPending || yesterdayWorkoutCount === 0}
+                title={
+                  yesterdayWorkoutCount > 0
+                    ? `Salin ${yesterdayWorkoutCount} latihan dari kemarin`
+                    : "Belum ada catatan latihan di hari kemarin"
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isCopyWorkoutsPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  Salin dari Kemarin
+                  {yesterdayWorkoutCount > 0
+                    ? ` (${yesterdayWorkoutCount})`
+                    : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkoutModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white transition hover:bg-slate-800"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Tambah</span>
+              </button>
+            </div>
           </div>
 
           {dailyLog.workouts.length === 0 ? (

@@ -2,7 +2,10 @@ import { prisma } from "@/lib/prisma";
 import {
   dateKeyToUtcDate,
   formatIndonesianDate,
+  getCurrentWibTimeInfo,
+  getTodayDateKey,
   normalizeDateKey,
+  shiftDateKey,
   utcDateToDateKey,
 } from "@/lib/date";
 import {
@@ -11,15 +14,22 @@ import {
   computeDailyProgress,
   DailyProgressSummary,
   FitnessGoalType,
+  FitnessLevelType,
   GenderType,
   getActivityLabel,
+  getFitnessLevelLabel,
   getGoalLabel,
   getMealTypeLabel,
   getWorkoutCategoryLabel,
+  getWorkoutEnvironmentLabel,
   MealTypeValue,
+  normalizeFitnessLevel,
+  normalizeWorkoutEnvironment,
+  parseHabitTags,
   QUICK_CARDIO_PRESETS,
   QUICK_WORKOUT_PRESETS,
   WorkoutCategoryValue,
+  WorkoutEnvironmentType,
 } from "@/lib/nutrition";
 
 export { QUICK_CARDIO_PRESETS, QUICK_WORKOUT_PRESETS };
@@ -34,6 +44,11 @@ export interface SerializedProfile {
   targetWeightKg: number;
   activityLevel: ActivityLevelType;
   goal: FitnessGoalType;
+  fitnessLevel: FitnessLevelType;
+  workoutEnvironment: WorkoutEnvironmentType;
+  preferredDurationMin: number;
+  habitTags: string;
+  dietaryNotes: string;
   dailyCalories: number;
   proteinGrams: number;
   carbsGrams: number;
@@ -76,12 +91,24 @@ export interface SerializedDailyLog {
   workouts: SerializedWorkoutEntry[];
 }
 
+export interface SerializedWeightLog {
+  id: string;
+  date: string;
+  weightKg: number;
+  note: string | null;
+  createdAt: string;
+}
+
 export interface FitnessContextSnapshot {
   dateKey: string;
   formattedDate: string;
   profile: SerializedProfile;
   dailyLog: SerializedDailyLog;
   summary: DailyProgressSummary;
+  weightLogs: SerializedWeightLog[];
+  streakDays: number;
+  yesterdayMealCount: number;
+  yesterdayWorkoutCount: number;
   dbConnected: boolean;
   dbError: string | null;
   hasCustomProfile: boolean;
@@ -108,6 +135,11 @@ export function buildDefaultProfile(): SerializedProfile {
     targetWeightKg: 67,
     activityLevel: baseInput.activityLevel,
     goal: baseInput.goal,
+    fitnessLevel: "BEGINNER",
+    workoutEnvironment: "HOME_NO_EQUIPMENT",
+    preferredDurationMin: 30,
+    habitTags: "",
+    dietaryNotes: "",
     dailyCalories: targets.dailyCalories,
     proteinGrams: targets.proteinGrams,
     carbsGrams: targets.carbsGrams,
@@ -143,12 +175,30 @@ export async function getOrCreateDailyLogRecord(dateKey: string) {
   });
 }
 
+function computeConsecutiveStreak(
+  activeDateKeys: Set<string>,
+  anchorDateKey: string
+): number {
+  let cursor = activeDateKeys.has(anchorDateKey)
+    ? anchorDateKey
+    : shiftDateKey(anchorDateKey, -1);
+
+  let streak = 0;
+  while (activeDateKeys.has(cursor) && streak < 365) {
+    streak += 1;
+    cursor = shiftDateKey(cursor, -1);
+  }
+  return streak;
+}
+
 export async function getFitnessSnapshot(
   rawDateKey?: string | null
 ): Promise<FitnessContextSnapshot> {
   const dateKey = normalizeDateKey(rawDateKey);
   const formattedDate = formatIndonesianDate(dateKey);
   const utcDate = dateKeyToUtcDate(dateKey);
+  const yesterdayUtcDate = dateKeyToUtcDate(shiftDateKey(dateKey, -1));
+  const todayKey = getTodayDateKey();
 
   try {
     const existingProfile = await prisma.userProfile.findFirst({
@@ -169,6 +219,11 @@ export async function getFitnessSnapshot(
             targetWeightKg: fallback.targetWeightKg,
             activityLevel: fallback.activityLevel,
             goal: fallback.goal,
+            fitnessLevel: fallback.fitnessLevel,
+            workoutEnvironment: fallback.workoutEnvironment,
+            preferredDurationMin: fallback.preferredDurationMin,
+            habitTags: fallback.habitTags,
+            dietaryNotes: fallback.dietaryNotes,
             dailyCalories: fallback.dailyCalories,
             proteinGrams: fallback.proteinGrams,
             carbsGrams: fallback.carbsGrams,
@@ -177,13 +232,42 @@ export async function getFitnessSnapshot(
         })(),
       }));
 
-    const logRecord = await prisma.dailyLog.findUnique({
-      where: { date: utcDate },
-      include: {
-        meals: { orderBy: { createdAt: "desc" } },
-        workouts: { orderBy: { createdAt: "desc" } },
-      },
-    });
+    const [logRecord, yesterdayLog, recentWeightRecords, recentDailyLogs] =
+      await Promise.all([
+        prisma.dailyLog.findUnique({
+          where: { date: utcDate },
+          include: {
+            meals: { orderBy: { createdAt: "desc" } },
+            workouts: { orderBy: { createdAt: "desc" } },
+          },
+        }),
+        prisma.dailyLog.findUnique({
+          where: { date: yesterdayUtcDate },
+          include: {
+            _count: {
+              select: { meals: true, workouts: true },
+            },
+          },
+        }),
+        prisma.weightLog
+          .findMany({
+            orderBy: { date: "desc" },
+            take: 14,
+          })
+          .catch(() => []),
+        prisma.dailyLog.findMany({
+          orderBy: { date: "desc" },
+          take: 45,
+          select: {
+            date: true,
+            waterMl: true,
+            sleepHours: true,
+            _count: {
+              select: { meals: true, workouts: true },
+            },
+          },
+        }),
+      ]);
 
     const profile: SerializedProfile = {
       id: profileRecord.id,
@@ -195,6 +279,13 @@ export async function getFitnessSnapshot(
       targetWeightKg: profileRecord.targetWeightKg,
       activityLevel: profileRecord.activityLevel as ActivityLevelType,
       goal: profileRecord.goal as FitnessGoalType,
+      fitnessLevel: normalizeFitnessLevel(profileRecord.fitnessLevel),
+      workoutEnvironment: normalizeWorkoutEnvironment(
+        profileRecord.workoutEnvironment
+      ),
+      preferredDurationMin: profileRecord.preferredDurationMin || 30,
+      habitTags: profileRecord.habitTags ?? "",
+      dietaryNotes: profileRecord.dietaryNotes ?? "",
       dailyCalories: profileRecord.dailyCalories,
       proteinGrams: profileRecord.proteinGrams,
       carbsGrams: profileRecord.carbsGrams,
@@ -235,6 +326,29 @@ export async function getFitnessSnapshot(
         }
       : buildEmptyDailyLog(dateKey);
 
+    const weightLogs: SerializedWeightLog[] = [...recentWeightRecords]
+      .reverse()
+      .map((item) => ({
+        id: item.id,
+        date: item.date,
+        weightKg: item.weightKg,
+        note: item.note,
+        createdAt: item.createdAt.toISOString(),
+      }));
+
+    const activeDateKeys = new Set<string>();
+    for (const row of recentDailyLogs) {
+      const hasActivity =
+        row.waterMl > 0 ||
+        row.sleepHours > 0 ||
+        row._count.meals > 0 ||
+        row._count.workouts > 0;
+      if (hasActivity) {
+        activeDateKeys.add(utcDateToDateKey(row.date));
+      }
+    }
+
+    const streakDays = computeConsecutiveStreak(activeDateKeys, todayKey);
     const summary = computeDailyProgress(profile, dailyLog);
 
     return {
@@ -243,6 +357,10 @@ export async function getFitnessSnapshot(
       profile,
       dailyLog,
       summary,
+      weightLogs,
+      streakDays,
+      yesterdayMealCount: yesterdayLog?._count.meals ?? 0,
+      yesterdayWorkoutCount: yesterdayLog?._count.workouts ?? 0,
       dbConnected: true,
       dbError: null,
       hasCustomProfile: Boolean(existingProfile),
@@ -259,6 +377,10 @@ export async function getFitnessSnapshot(
       profile: fallbackProfile,
       dailyLog: emptyLog,
       summary,
+      weightLogs: [],
+      streakDays: 0,
+      yesterdayMealCount: 0,
+      yesterdayWorkoutCount: 0,
       dbConnected: false,
       dbError:
         "Koneksi ke database PostgreSQL belum aktif. Pastikan DATABASE_URL dan DIRECT_URL di file .env sudah diisi, lalu jalankan `npx prisma db push`.",
@@ -267,11 +389,46 @@ export async function getFitnessSnapshot(
   }
 }
 
+function buildWeightTrendSummary(weightLogs: SerializedWeightLog[]): string {
+  const last7 = weightLogs.slice(-7);
+  if (last7.length === 0) {
+    return "- Belum ada riwayat pencatatan berat badan harian.";
+  }
+
+  const list = last7.map((w) => `${w.date}: ${w.weightKg} kg`).join(" → ");
+  if (last7.length === 1) {
+    return `- Catatan terakhir: ${list}`;
+  }
+
+  const first = last7[0];
+  const latest = last7[last7.length - 1];
+  const delta = Number((latest.weightKg - first.weightKg).toFixed(1));
+  const trendLabel =
+    delta < 0
+      ? `turun ${Math.abs(delta)} kg`
+      : delta > 0
+        ? `naik +${delta} kg`
+        : "stabil (0 kg)";
+
+  return `- Riwayat 7 catatan terakhir: ${list}\n- Tren perubahan: ${trendLabel} (${first.weightKg} kg → ${latest.weightKg} kg)`;
+}
+
 /**
- * Menyusun konteks real-time profil & log hari ini untuk disuntikkan ke system prompt Gemini AI Coach.
+ * Menyusun konteks real-time profil, kebiasaan, tren berat, waktu lokal, & log hari ini
+ * untuk disuntikkan ke system prompt Gemini AI Coach.
  */
 export function buildCoachSystemPrompt(snapshot: FitnessContextSnapshot): string {
-  const { profile, dailyLog, summary, formattedDate, dbConnected } = snapshot;
+  const {
+    profile,
+    dailyLog,
+    summary,
+    weightLogs,
+    streakDays,
+    formattedDate,
+    dbConnected,
+  } = snapshot;
+  const { formattedTime, timeOfDay } = getCurrentWibTimeInfo();
+  const parsedHabits = parseHabitTags(profile.habitTags);
 
   const mealsSection =
     dailyLog.meals.length > 0
@@ -303,26 +460,48 @@ export function buildCoachSystemPrompt(snapshot: FitnessContextSnapshot): string
       ? `Sisa ${summary.remainingCalories} kkal lagi untuk mencapai target`
       : `Melebihi target sebesar ${Math.abs(summary.remainingCalories)} kkal`;
 
+  const levelGuidance =
+    profile.fitnessLevel === "BEGINNER"
+      ? "Pengguna adalah PEMULA / JARANG OLAHRAGA: WAJIB berikan rutinitas low-impact, ramah sendi, bertahap, mudah diikuti tanpa gerakan ekstrem, sesuai lokasi/alat dan batas durasi."
+      : profile.fitnessLevel === "INTERMEDIATE"
+        ? "Pengguna berlatih RUTIN 2–3x/minggu: Berikan latihan progresif intensitas menengah dengan struktur jelas sesuai lokasi/alat dan batas durasi."
+        : "Pengguna AKTIF 4x+/minggu (Berpengalaman): Berikan program hipertrofi atau endurance terstruktur dengan volume, set/repetisi, atau zona intensitas yang menantang sesuai lokasi/alat dan batas durasi.";
+
   return `Kamu adalah **AI Fit Coach**, pelatih kebugaran, ahli nutrisi olahraga, dan konsultan gaya hidup sehat yang berbicara secara eksklusif dalam **Bahasa Indonesia** yang ramah, suportif, tegas berbasis data, dan mudah dipahami.
 
 ### ATURAN WAJIB:
-1. Selalu jawab dalam **Bahasa Indonesia** yang natural, ringkas, terstruktur (gunakan poin bila membantu), dan aplikatif untuk keseharian di Indonesia (contoh bahan pangan lokal: dada ayam, tempe, tahu, telur, ikan kembung, nasi merah/putih, oat, sayur lokal).
-2. Semua saran WAJIB merujuk langsung ke data aktual pengguna hari ini di bawah ini — JANGAN mengarang angka yang tidak ada di data.
-3. Perhatikan keseimbangan antara nutrisi, latihan, hidrasi, dan kualitas tidur. Jika tidur pengguna < 6 jam, ingatkan pentingnya pemulihan dan hindari mendorong latihan ekstrem/PR berat.
-4. Jika pengguna bertanya tentang rekomendasi makan, hitung agar cocok dengan sisa kalori dan sisa protein/karbohidrat/lemak hari ini.
-5. Jangan pernah mendiagnosis penyakit medis; sarankan konsultasi dokter jika pengguna mengeluhkan cedera serius atau gejala medis berat.
+1. Selalu jawab dalam **Bahasa Indonesia** yang natural, ringkas, terstruktur, dan aplikatif untuk keseharian di Indonesia.
+2. Semua saran WAJIB merujuk langsung ke data aktual pengguna hari ini di bawah ini — JANGAN mengarang angka.
+3. **Skala Intensitas Latihan Secara Ketat:**
+   - ${levelGuidance}
+   - WAJIB sesuaikan rekomendasi latihan dengan lokasi & alat pengguna (**${getWorkoutEnvironmentLabel(profile.workoutEnvironment)}**) dan batas durasi preferensi (**${profile.preferredDurationMin} menit**).
+4. **Hargai Kebiasaan & Pantangan Makanan:**
+   - Pertimbangkan kebiasaan harian pengguna (misal jika ada *"Menu hemat / anak kos"* utamakan lauk terjangkau seperti telur, tempe, tahu, dada ayam, oat; jika *"Banyak duduk saat kerja"* selipkan peregangan punggung/pinggul; jika *"Suka minuman manis/ngopi"* tawarkan alternatif rendah gula; jika *"Jarang makan sayur"* masukkan sayur simpel).
+   - WAJIB patuhi catatan alergi & preferensi makanan pengguna bila ada — JANGAN pernah merekomendasikan bahan yang memicu alergi atau dihindari pengguna.
+5. **Kontekstual Terhadap Waktu Lokal:** Saat ini adalah **${timeOfDay} (${formattedTime})**. Sesuaikan rekomendasi waktu makan (misal pagi → sarapan/makan siang, sore/malam → makan malam/camilan sehat) dan saran latihan/tidur dengan waktu hari ini.
+6. Perhatikan keseimbangan tidur & pemulihan: jika tidur < 6 jam, hindari mendorong latihan berat/PR dan prioritaskan pemulihan aktif.
+7. Jangan mendiagnosis penyakit medis; sarankan konsultasi dokter jika pengguna mengeluhkan cedera atau gejala medis berat.
 
-### DATA AKTUAL PENGGUNA (${formattedDate})
+### DATA AKTUAL PENGGUNA (${formattedDate} • ${timeOfDay}, ${formattedTime})
 ${!dbConnected ? "Catatan: Database belum tersambung, menggunakan profil awal sementara.\n" : ""}
-**1. Profil & Target Harian**
+**1. Profil, Pengalaman & Preferensi**
 - Nama: ${profile.name}
 - Jenis Kelamin & Usia: ${profile.gender === "MALE" ? "Laki-laki" : "Perempuan"}, ${profile.age} tahun
 - Tinggi / Berat Saat Ini / Target Berat: ${profile.heightCm} cm / ${profile.weightKg} kg / ${profile.targetWeightKg} kg
 - Tingkat Aktivitas: ${getActivityLabel(profile.activityLevel)}
 - Tujuan Utama: ${getGoalLabel(profile.goal)}
+- Pengalaman Olahraga: ${getFitnessLevelLabel(profile.fitnessLevel)} (${profile.fitnessLevel})
+- Lokasi & Alat Latihan: ${getWorkoutEnvironmentLabel(profile.workoutEnvironment)} (${profile.workoutEnvironment})
+- Durasi Latihan Ideal: ${profile.preferredDurationMin} menit
+- Kebiasaan Harian: ${parsedHabits.length > 0 ? parsedHabits.join(", ") : "Belum diatur"}
+- Catatan Alergi & Preferensi Makanan: ${profile.dietaryNotes.trim() ? profile.dietaryNotes.trim() : "Tidak ada pantangan khusus"}
 - Target Harian: ${profile.dailyCalories} kkal | Protein ${profile.proteinGrams}g | Karbohidrat ${profile.carbsGrams}g | Lemak ${profile.fatGrams}g
+- Streak Aktif: ${streakDays} hari berturut-turut
 
-**2. Progres Nutrisi Hari Ini**
+**2. Tren Berat Badan (7 Hari Terakhir)**
+${buildWeightTrendSummary(weightLogs)}
+
+**3. Progres Nutrisi Hari Ini**
 - Kalori Masuk: ${summary.consumedCalories} / ${profile.dailyCalories} kkal (${calorieStatusText})
 - Protein: ${summary.consumedProtein}g / ${profile.proteinGrams}g (Sisa: ${summary.remainingProtein}g)
 - Karbohidrat: ${summary.consumedCarbs}g / ${profile.carbsGrams}g (Sisa: ${summary.remainingCarbs}g)
@@ -330,14 +509,14 @@ ${!dbConnected ? "Catatan: Database belum tersambung, menggunakan profil awal se
 - Kalori Terbakar dari Latihan: ${summary.caloriesBurned} kkal (${summary.totalWorkoutMinutes} menit total)
 - Kalori Bersih (Masuk - Terbakar): ${summary.netCalories} kkal
 
-**3. Hidrasi & Pemulihan Tidur**
+**4. Hidrasi & Pemulihan Tidur**
 - Asupan Air: ${summary.waterMl} ml / ${summary.waterTargetMl} ml (${summary.waterProgressPct}%)
 - Durasi Tidur: ${summary.sleepHours > 0 ? `${summary.sleepHours} jam` : "Belum dicatat"} — Status: ${summary.sleepRecovery.label} (${summary.sleepRecovery.summary})
 - Catatan Harian Pengguna: ${dailyLog.notes?.trim() ? dailyLog.notes.trim() : "Tidak ada catatan"}
 
-**4. Daftar Makanan Hari Ini**
+**5. Daftar Makanan Hari Ini**
 ${mealsSection}
 
-**5. Daftar Latihan Hari Ini**
+**6. Daftar Latihan Hari Ini**
 ${workoutsSection}`;
 }

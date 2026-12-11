@@ -3,7 +3,12 @@ import { NextResponse } from "next/server";
 import { getGeminiApiKey, getGeminiModel } from "@/lib/ai";
 import { getCurrentWibTimeInfo } from "@/lib/date";
 import { buildCoachSystemPrompt, getFitnessSnapshot } from "@/lib/fitness-data";
-import { getGoalLabel } from "@/lib/nutrition";
+import {
+  CurrentConditionType,
+  getFitnessLevelLabel,
+  getGoalLabel,
+  getWorkoutEnvironmentLabel,
+} from "@/lib/nutrition";
 import {
   smartMealSuggestionSchema,
   smartWorkoutSuggestionSchema,
@@ -11,6 +16,41 @@ import {
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+function normalizeCondition(value?: string): CurrentConditionType {
+  if (value === "TIRED" || value === "SHORT_TIME") return value;
+  return "FIT";
+}
+
+function getConditionInstruction(
+  condition: CurrentConditionType,
+  preferredDurationMin: number
+): { label: string; mealRule: string; workoutRule: string } {
+  if (condition === "TIRED") {
+    return {
+      label: "Agak Lelah / Kurang Tidur",
+      mealRule:
+        "Pengguna sedang agak lelah / kurang tidur: utamakan menu mudah cerna, kaya protein + karbohidrat kompleks yang stabil, minim gula berlebih, dan ingatkan hidrasi.",
+      workoutRule:
+        "KONDISI SAAT INI = AGAK LELAH / KURANG TIDUR: WAJIB turunkan intensitas ke MOBILITY, peregangan pemulihan, atau CARDIO intensitas sangat ringan (maks 15–25 menit). JANGAN sarankan HIIT berat atau angkat beban maksimal.",
+    };
+  }
+  if (condition === "SHORT_TIME") {
+    return {
+      label: "Waktu Mepet 15 Menit",
+      mealRule:
+        "Pengguna sedang waktu mepet: WAJIB sarankan menu super praktis/cepat saji sehat (bisa dibeli di warteg/minimarket atau disiapkan < 10 menit).",
+      workoutRule:
+        "KONDISI SAAT INI = WAKTU MEPET 15 MENIT: WAJIB batasi total durasi latihan MAKSIMAL 15 MENIT (efisien, langsung inti, sesuai alat pengguna).",
+    };
+  }
+  return {
+    label: "Fit & Bertenaga",
+    mealRule:
+      "Pengguna merasa fit & bertenaga: susun menu seimbang sesuai target kalori, protein, kebiasaan, dan waktu lokal saat ini.",
+    workoutRule: `KONDISI SAAT INI = FIT & BERTENAGA: Sesuaikan intensitas dengan pengalaman (${preferredDurationMin} menit ideal) dan lokasi/alat pengguna.`,
+  };
+}
 
 export async function POST(req: Request) {
   try {
@@ -27,22 +67,30 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       type?: "meal" | "workout";
       dateKey?: string;
+      currentCondition?: CurrentConditionType;
     };
 
     const suggestionType = body.type === "workout" ? "workout" : "meal";
+    const condition = normalizeCondition(body.currentCondition);
     const snapshot = await getFitnessSnapshot(body.dateKey);
     const { profile, dailyLog, summary } = snapshot;
-    const { formattedTime, defaultMealType } = getCurrentWibTimeInfo();
+    const { formattedTime, timeOfDay, defaultMealType } =
+      getCurrentWibTimeInfo();
 
     const baseContext = buildCoachSystemPrompt(snapshot);
+    const conditionRule = getConditionInstruction(
+      condition,
+      profile.preferredDurationMin
+    );
 
     if (suggestionType === "meal") {
       const mealSystemPrompt = `${baseContext}
 
-### TUGAS KHUSUS — SARAN MAKAN BERIKUTNYA:
-Berikan 1 sampai 2 rekomendasi makanan khas Indonesia yang SPESIFIK, enak, dan mudah ditemukan untuk makan berikutnya hari ini (waktu saat ini: ${formattedTime}, waktu makan bawaan: ${defaultMealType}).
-- Pertimbangkan sisa kalori (${summary.remainingCalories} kkal), sisa protein (${summary.remainingProtein}g), sisa karbohidrat (${summary.remainingCarbs}g), sisa lemak (${summary.remainingFat}g), serta kalori terbakar dari latihan hari ini (${summary.caloriesBurned} kkal).
-- Jika pengguna baru selesai latihan kardio/beban, soroti kebutuhan pemulihan protein & elektrolit/karbohidrat secara spesifik di \`headline\` dan \`reasoning\`.
+### TUGAS KHUSUS — SARAN MAKAN BERIKUTNYA (${timeOfDay}, ${formattedTime}):
+- Kondisi pengguna saat ini: **${conditionRule.label}**. ${conditionRule.mealRule}
+- Berikan 1 sampai 2 rekomendasi makanan khas Indonesia yang SPESIFIK, enak, dan realistis untuk waktu **${timeOfDay}** (waktu makan bawaan: ${defaultMealType}).
+- Pertimbangkan sisa kalori (${summary.remainingCalories} kkal), sisa protein (${summary.remainingProtein}g), sisa karbohidrat (${summary.remainingCarbs}g), sisa lemak (${summary.remainingFat}g), kalori terbakar hari ini (${summary.caloriesBurned} kkal), tren berat badan 7 hari terakhir, kebiasaan harian (${profile.habitTags || "standar"}), dan WAJIB patuhi alergi/pantangan (${profile.dietaryNotes || "tidak ada"}).
+- Jika pengguna baru selesai latihan, soroti kebutuhan pemulihan protein & karbohidrat secara spesifik di \`headline\` dan \`reasoning\`.
 - Jika sisa kalori sudah tipis atau terlampaui, sarankan opsi tinggi protein rendah kalori atau camilan pemulihan ringan.
 - Semua teks wajib dalam Bahasa Indonesia natural.`;
 
@@ -50,13 +98,14 @@ Berikan 1 sampai 2 rekomendasi makanan khas Indonesia yang SPESIFIK, enak, dan m
         model: getGeminiModel(),
         schema: smartMealSuggestionSchema,
         system: mealSystemPrompt,
-        prompt: `Berikan 1-2 saran makan berikutnya yang paling cocok berdasarkan aktivitas, latihan yang sudah dicatat, dan sisa kalori/makro saya hari ini.`,
+        prompt: `Sekarang ${timeOfDay} (${formattedTime}) dan kondisi saya "${conditionRule.label}". Berikan 1-2 saran makan berikutnya yang paling cocok berdasarkan aktivitas, kebiasaan, tren berat, dan sisa makro saya hari ini.`,
         temperature: 0.65,
       });
 
       return NextResponse.json({
         type: "meal",
         dateKey: snapshot.dateKey,
+        condition,
         data: object,
       });
     }
@@ -71,12 +120,18 @@ Berikan 1 sampai 2 rekomendasi makanan khas Indonesia yang SPESIFIK, enak, dan m
             .join("; ")
         : "belum ada latihan hari ini";
 
+    const maxAllowedDuration =
+      condition === "SHORT_TIME" ? 15 : profile.preferredDurationMin;
+
     const workoutSystemPrompt = `${baseContext}
 
-### TUGAS KHUSUS — SARAN OLAHRAGA HARI INI:
-Berikan 1 sampai 2 rekomendasi latihan yang paling tepat untuk kondisi pengguna hari ini.
-- Pertimbangkan latihan yang SUDAH dilakukan hari ini: ${completedWorkoutsText}. Jika pengguna sudah melakukan kardio cukup lama (misal bersepeda/lari), sarankan sesi pelengkap yang cerdas (seperti mobilitas/stretching pemulihan, core ringan, atau latihan kekuatan ringan tanpa overtraining).
-- Pertimbangkan durasi tidur (${summary.sleepHours > 0 ? `${summary.sleepHours} jam — ${summary.sleepRecovery.label}` : "belum dicatat"}) dan tujuan utama (${getGoalLabel(profile.goal)}).
+### TUGAS KHUSUS — SARAN OLAHRAGA HARI INI (${timeOfDay}, ${formattedTime}):
+- Kondisi pengguna saat ini: **${conditionRule.label}**. ${conditionRule.workoutRule}
+- Pengalaman Olahraga: **${getFitnessLevelLabel(profile.fitnessLevel)}** (${profile.fitnessLevel}).
+- Lokasi & Alat Tersedia: **${getWorkoutEnvironmentLabel(profile.workoutEnvironment)}** (${profile.workoutEnvironment}).
+- Batas Durasi Target: sekitar **${maxAllowedDuration} menit**${condition === "SHORT_TIME" ? " (WAJIB <= 15 menit!)" : ""}.
+- Pertimbangkan latihan yang SUDAH dilakukan hari ini: ${completedWorkoutsText}. Jika sudah kardio/latihan sebelumnya, sarankan pelengkap cerdas tanpa overtraining.
+- Pertimbangkan durasi tidur (${summary.sleepHours > 0 ? `${summary.sleepHours} jam — ${summary.sleepRecovery.label}` : "belum dicatat"}), waktu hari ini (${timeOfDay}: jika sudah malam hindari stimulus terlalu ekstrem dekat jam tidur), dan tujuan (${getGoalLabel(profile.goal)}).
 - Hitung estimasi \`caloriesBurned\` berdasarkan berat badan pengguna (${profile.weightKg} kg).
 - ATURAN KETAT: Jika kategori adalah \`CARDIO\` atau \`MOBILITY\`, isi \`sets\`, \`reps\`, dan \`weightKg\` dengan \`null\`.
 - Semua teks wajib dalam Bahasa Indonesia natural.`;
@@ -85,25 +140,33 @@ Berikan 1 sampai 2 rekomendasi latihan yang paling tepat untuk kondisi pengguna 
       model: getGeminiModel(),
       schema: smartWorkoutSuggestionSchema,
       system: workoutSystemPrompt,
-      prompt: `Berikan 1-2 saran olahraga yang paling bijak untuk hari ini dengan mempertimbangkan latihan yang sudah saya lakukan, tidur, dan target ${getGoalLabel(profile.goal)}.`,
+      prompt: `Sekarang ${timeOfDay} (${formattedTime}) dan kondisi saya "${conditionRule.label}". Berikan 1-2 saran olahraga yang paling bijak sesuai level ${getFitnessLevelLabel(profile.fitnessLevel)}, lokasi ${getWorkoutEnvironmentLabel(profile.workoutEnvironment)}, durasi ±${maxAllowedDuration} menit, tidur, dan target ${getGoalLabel(profile.goal)}.`,
       temperature: 0.65,
     });
 
-    // Pastikan aturan konsistensi field non-strength tetap terjaga
-    const normalizedWorkouts = object.suggestions.map((w) =>
-      w.category === "STRENGTH"
-        ? w
+    const normalizedWorkouts = object.suggestions.map((w) => {
+      const clampedDuration =
+        condition === "SHORT_TIME"
+          ? Math.min(15, Math.max(5, Math.round(w.durationMinutes)))
+          : Math.max(5, Math.round(w.durationMinutes));
+      return w.category === "STRENGTH"
+        ? {
+            ...w,
+            durationMinutes: clampedDuration,
+          }
         : {
             ...w,
+            durationMinutes: clampedDuration,
             sets: null,
             reps: null,
             weightKg: null,
-          }
-    );
+          };
+    });
 
     return NextResponse.json({
       type: "workout",
       dateKey: snapshot.dateKey,
+      condition,
       data: {
         ...object,
         suggestions: normalizedWorkouts,

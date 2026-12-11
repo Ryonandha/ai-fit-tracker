@@ -4,8 +4,18 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateDailyLogRecord } from "@/lib/fitness-data";
-import { normalizeDateKey } from "@/lib/date";
-import { calculateNutritionTargets } from "@/lib/nutrition";
+import {
+  dateKeyToUtcDate,
+  getTodayDateKey,
+  normalizeDateKey,
+  shiftDateKey,
+} from "@/lib/date";
+import {
+  ActivityLevelType,
+  calculateNutritionTargets,
+  FitnessGoalType,
+  GenderType,
+} from "@/lib/nutrition";
 import { generatedMealSchema, generatedWorkoutSchema } from "@/lib/plan-schema";
 
 export interface ActionResult<T = undefined> {
@@ -38,31 +48,69 @@ function formatActionError(error: unknown, fallbackMessage: string): string {
 }
 
 const profileSchema = z.object({
-  name: z.string().trim().min(1, "Nama wajib diisi").max(80, "Nama terlalu panjang"),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Nama wajib diisi")
+    .max(80, "Nama terlalu panjang"),
   gender: z.enum(["MALE", "FEMALE"]),
-  age: z.coerce.number().int().min(13, "Usia minimal 13 tahun").max(100, "Usia maksimal 100 tahun"),
-  heightCm: z.coerce.number().min(100, "Tinggi badan minimal 100 cm").max(250, "Tinggi badan maksimal 250 cm"),
-  weightKg: z.coerce.number().min(30, "Berat badan minimal 30 kg").max(250, "Berat badan maksimal 250 kg"),
+  age: z.coerce
+    .number()
+    .int()
+    .min(13, "Usia minimal 13 tahun")
+    .max(100, "Usia maksimal 100 tahun"),
+  heightCm: z.coerce
+    .number()
+    .min(100, "Tinggi badan minimal 100 cm")
+    .max(250, "Tinggi badan maksimal 250 cm"),
+  weightKg: z.coerce
+    .number()
+    .min(30, "Berat badan minimal 30 kg")
+    .max(250, "Berat badan maksimal 250 kg"),
   targetWeightKg: z.coerce
     .number()
     .min(30, "Target berat minimal 30 kg")
     .max(250, "Target berat maksimal 250 kg"),
   activityLevel: z.enum(["SEDENTARY", "LIGHT", "MODERATE", "ACTIVE"]),
   goal: z.enum(["CUTTING", "BULKING", "MAINTAIN"]),
+  fitnessLevel: z
+    .enum(["BEGINNER", "INTERMEDIATE", "ADVANCED"])
+    .default("BEGINNER"),
+  workoutEnvironment: z
+    .enum(["HOME_NO_EQUIPMENT", "HOME_MINIMAL", "GYM", "OUTDOOR"])
+    .default("HOME_NO_EQUIPMENT"),
+  preferredDurationMin: z.coerce
+    .number()
+    .int()
+    .min(10, "Durasi minimal 10 menit")
+    .max(180, "Durasi maksimal 180 menit")
+    .default(30),
+  habitTags: z.string().trim().max(400).default(""),
+  dietaryNotes: z.string().trim().max(500).default(""),
 });
 
 export type SaveProfileInput = z.infer<typeof profileSchema>;
 
 export async function saveUserProfileAction(
   rawInput: SaveProfileInput
-): Promise<ActionResult<{ dailyCalories: number; proteinGrams: number; carbsGrams: number; fatGrams: number }>> {
+): Promise<
+  ActionResult<{
+    dailyCalories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+  }>
+> {
   try {
     const parsed = profileSchema.parse(rawInput);
+    const roundedWeight = Number(parsed.weightKg.toFixed(1));
+    const roundedTargetWeight = Number(parsed.targetWeightKg.toFixed(1));
+
     const targets = calculateNutritionTargets({
       gender: parsed.gender,
       age: parsed.age,
       heightCm: parsed.heightCm,
-      weightKg: parsed.weightKg,
+      weightKg: roundedWeight,
       activityLevel: parsed.activityLevel,
       goal: parsed.goal,
     });
@@ -76,29 +124,50 @@ export async function saveUserProfileAction(
       gender: parsed.gender,
       age: parsed.age,
       heightCm: parsed.heightCm,
-      weightKg: parsed.weightKg,
-      targetWeightKg: parsed.targetWeightKg,
+      weightKg: roundedWeight,
+      targetWeightKg: roundedTargetWeight,
       activityLevel: parsed.activityLevel,
       goal: parsed.goal,
+      fitnessLevel: parsed.fitnessLevel,
+      workoutEnvironment: parsed.workoutEnvironment,
+      preferredDurationMin: parsed.preferredDurationMin,
+      habitTags: parsed.habitTags,
+      dietaryNotes: parsed.dietaryNotes,
       dailyCalories: targets.dailyCalories,
       proteinGrams: targets.proteinGrams,
       carbsGrams: targets.carbsGrams,
       fatGrams: targets.fatGrams,
     };
 
-    if (existing) {
-      await prisma.userProfile.update({
-        where: { id: existing.id },
-        data: payload,
+    const todayKey = getTodayDateKey();
+
+    await prisma.$transaction(async (tx) => {
+      if (existing) {
+        await tx.userProfile.update({
+          where: { id: existing.id },
+          data: payload,
+        });
+      } else {
+        await tx.userProfile.create({ data: payload });
+      }
+
+      // Sinkronkan berat badan hari ini ke tabel WeightLog secara otomatis
+      await tx.weightLog.upsert({
+        where: { date: todayKey },
+        update: { weightKg: roundedWeight },
+        create: {
+          date: todayKey,
+          weightKg: roundedWeight,
+          note: "Pembaruan profil",
+        },
       });
-    } else {
-      await prisma.userProfile.create({ data: payload });
-    }
+    });
 
     revalidateAllFitnessPages();
     return {
       success: true,
-      message: "Profil dan target nutrisi harian berhasil diperbarui.",
+      message:
+        "Profil, preferensi kebiasaan, target nutrisi, dan log berat hari ini berhasil disimpan.",
       data: {
         dailyCalories: targets.dailyCalories,
         proteinGrams: targets.proteinGrams,
@@ -114,11 +183,89 @@ export async function saveUserProfileAction(
   }
 }
 
+const logWeightSchema = z.object({
+  dateKey: z.string().optional(),
+  weightKg: z.coerce
+    .number()
+    .min(30, "Berat badan minimal 30 kg")
+    .max(250, "Berat badan maksimal 250 kg"),
+  note: z.string().trim().max(160).optional(),
+});
+
+export async function logWeightAction(rawInput: {
+  dateKey?: string;
+  weightKg: number;
+  note?: string;
+}): Promise<ActionResult<{ date: string; weightKg: number }>> {
+  try {
+    const parsed = logWeightSchema.parse(rawInput);
+    const dateKey = normalizeDateKey(parsed.dateKey);
+    const roundedWeight = Number(parsed.weightKg.toFixed(1));
+    const cleanedNote = parsed.note?.trim() ? parsed.note.trim() : null;
+
+    await prisma.weightLog.upsert({
+      where: { date: dateKey },
+      update: {
+        weightKg: roundedWeight,
+        ...(cleanedNote !== null ? { note: cleanedNote } : {}),
+      },
+      create: {
+        date: dateKey,
+        weightKg: roundedWeight,
+        note: cleanedNote,
+      },
+    });
+
+    // Jika mencatat berat hari ini, perbarui juga berat & target nutrisi pada UserProfile
+    if (dateKey === getTodayDateKey()) {
+      const existingProfile = await prisma.userProfile.findFirst({
+        orderBy: { updatedAt: "desc" },
+      });
+      if (existingProfile) {
+        const targets = calculateNutritionTargets({
+          gender: existingProfile.gender as GenderType,
+          age: existingProfile.age,
+          heightCm: existingProfile.heightCm,
+          weightKg: roundedWeight,
+          activityLevel: existingProfile.activityLevel as ActivityLevelType,
+          goal: existingProfile.goal as FitnessGoalType,
+        });
+        await prisma.userProfile.update({
+          where: { id: existingProfile.id },
+          data: {
+            weightKg: roundedWeight,
+            dailyCalories: targets.dailyCalories,
+            proteinGrams: targets.proteinGrams,
+            carbsGrams: targets.carbsGrams,
+            fatGrams: targets.fatGrams,
+          },
+        });
+      }
+    }
+
+    revalidateAllFitnessPages();
+    return {
+      success: true,
+      message: `Berat badan ${roundedWeight} kg berhasil dicatat.`,
+      data: { date: dateKey, weightKg: roundedWeight },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: formatActionError(error, "Gagal mencatat berat badan."),
+    };
+  }
+}
+
 const mealInputSchema = z.object({
   dateKey: z.string().optional(),
   name: z.string().trim().min(1, "Nama makanan wajib diisi").max(160),
   mealType: z.enum(["SARAPAN", "MAKAN_SIANG", "MAKAN_MALAM", "CAMILAN"]),
-  calories: z.coerce.number().int().min(0, "Kalori tidak boleh negatif").max(5000),
+  calories: z.coerce
+    .number()
+    .int()
+    .min(0, "Kalori tidak boleh negatif")
+    .max(5000),
   protein: z.coerce.number().min(0, "Protein tidak boleh negatif").max(400),
   carbs: z.coerce.number().min(0, "Karbohidrat tidak boleh negatif").max(600),
   fat: z.coerce.number().min(0, "Lemak tidak boleh negatif").max(300),
@@ -159,7 +306,9 @@ export async function addMealEntryAction(
   }
 }
 
-export async function deleteMealEntryAction(mealId: string): Promise<ActionResult> {
+export async function deleteMealEntryAction(
+  mealId: string
+): Promise<ActionResult> {
   try {
     if (!mealId) {
       return { success: false, message: "ID makanan tidak ditemukan." };
@@ -171,6 +320,54 @@ export async function deleteMealEntryAction(mealId: string): Promise<ActionResul
     return {
       success: false,
       message: formatActionError(error, "Gagal menghapus catatan makanan."),
+    };
+  }
+}
+
+export async function copyYesterdayMealsAction(
+  rawTargetDateKey?: string
+): Promise<ActionResult<{ copiedCount: number }>> {
+  try {
+    const targetDateKey = normalizeDateKey(rawTargetDateKey);
+    const yesterdayKey = shiftDateKey(targetDateKey, -1);
+    const yesterdayLog = await prisma.dailyLog.findUnique({
+      where: { date: dateKeyToUtcDate(yesterdayKey) },
+      include: { meals: { orderBy: { createdAt: "asc" } } },
+    });
+
+    if (!yesterdayLog || yesterdayLog.meals.length === 0) {
+      return {
+        success: false,
+        message: "Belum ada catatan makanan di hari kemarin untuk disalin.",
+      };
+    }
+
+    const targetLog = await getOrCreateDailyLogRecord(targetDateKey);
+    await prisma.mealEntry.createMany({
+      data: yesterdayLog.meals.map((meal) => ({
+        dailyLogId: targetLog.id,
+        name: meal.name,
+        mealType: meal.mealType,
+        calories: meal.calories,
+        protein: meal.protein,
+        carbs: meal.carbs,
+        fat: meal.fat,
+      })),
+    });
+
+    revalidateAllFitnessPages();
+    return {
+      success: true,
+      message: `Berhasil menyalin ${yesterdayLog.meals.length} menu makanan dari kemarin.`,
+      data: { copiedCount: yesterdayLog.meals.length },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: formatActionError(
+        error,
+        "Gagal menyalin catatan makanan dari kemarin."
+      ),
     };
   }
 }
@@ -195,7 +392,6 @@ export async function addWorkoutEntryAction(
     const parsed = workoutInputSchema.parse(rawInput);
     const dateKey = normalizeDateKey(parsed.dateKey);
     const dailyLog = await getOrCreateDailyLogRecord(dateKey);
-
     const isStrength = parsed.category === "STRENGTH";
 
     await prisma.workoutEntry.create({
@@ -247,6 +443,58 @@ export async function deleteWorkoutEntryAction(
   }
 }
 
+export async function copyYesterdayWorkoutsAction(
+  rawTargetDateKey?: string
+): Promise<ActionResult<{ copiedCount: number }>> {
+  try {
+    const targetDateKey = normalizeDateKey(rawTargetDateKey);
+    const yesterdayKey = shiftDateKey(targetDateKey, -1);
+    const yesterdayLog = await prisma.dailyLog.findUnique({
+      where: { date: dateKeyToUtcDate(yesterdayKey) },
+      include: { workouts: { orderBy: { createdAt: "asc" } } },
+    });
+
+    if (!yesterdayLog || yesterdayLog.workouts.length === 0) {
+      return {
+        success: false,
+        message: "Belum ada catatan latihan di hari kemarin untuk disalin.",
+      };
+    }
+
+    const targetLog = await getOrCreateDailyLogRecord(targetDateKey);
+    await prisma.workoutEntry.createMany({
+      data: yesterdayLog.workouts.map((workout) => {
+        const isStrength = workout.category === "STRENGTH";
+        return {
+          dailyLogId: targetLog.id,
+          exerciseName: workout.exerciseName,
+          category: workout.category,
+          sets: isStrength ? workout.sets : null,
+          reps: isStrength ? workout.reps : null,
+          weightKg: isStrength ? workout.weightKg : null,
+          durationMinutes: workout.durationMinutes,
+          caloriesBurned: workout.caloriesBurned,
+        };
+      }),
+    });
+
+    revalidateAllFitnessPages();
+    return {
+      success: true,
+      message: `Berhasil menyalin ${yesterdayLog.workouts.length} sesi latihan dari kemarin.`,
+      data: { copiedCount: yesterdayLog.workouts.length },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: formatActionError(
+        error,
+        "Gagal menyalin catatan latihan dari kemarin."
+      ),
+    };
+  }
+}
+
 export async function adjustWaterIntakeAction(
   rawDateKey: string,
   deltaMl: number
@@ -254,7 +502,10 @@ export async function adjustWaterIntakeAction(
   try {
     const dateKey = normalizeDateKey(rawDateKey);
     const dailyLog = await getOrCreateDailyLogRecord(dateKey);
-    const nextWaterMl = Math.min(12000, Math.max(0, dailyLog.waterMl + Math.round(deltaMl)));
+    const nextWaterMl = Math.min(
+      12000,
+      Math.max(0, dailyLog.waterMl + Math.round(deltaMl))
+    );
 
     const updated = await prisma.dailyLog.update({
       where: { id: dailyLog.id },

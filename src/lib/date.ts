@@ -72,12 +72,16 @@ export function formatShortIndonesianDate(dateKey: string): string {
   }).format(date);
 }
 
+export type IndonesianTimeOfDay = "Pagi" | "Siang" | "Sore" | "Malam";
+
 /**
- * Mengembalikan jam lokal Indonesia (WIB / Asia/Jakarta) serta waktu makan bawaan sesuai jam saat ini.
+ * Mengembalikan jam lokal Indonesia (WIB / Asia/Jakarta), periode hari (Pagi/Siang/Sore/Malam),
+ * serta waktu makan bawaan sesuai jam saat ini.
  */
 export function getCurrentWibTimeInfo(): {
   hour: number;
   formattedTime: string;
+  timeOfDay: IndonesianTimeOfDay;
   defaultMealType: "SARAPAN" | "MAKAN_SIANG" | "MAKAN_MALAM" | "CAMILAN";
 } {
   const now = new Date();
@@ -92,6 +96,17 @@ export function getCurrentWibTimeInfo(): {
   const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
   const formattedTime = `${String(hour).padStart(2, "0")}:${minute} WIB`;
 
+  let timeOfDay: IndonesianTimeOfDay = "Siang";
+  if (hour >= 4 && hour <= 10) {
+    timeOfDay = "Pagi";
+  } else if (hour >= 11 && hour <= 14) {
+    timeOfDay = "Siang";
+  } else if (hour >= 15 && hour <= 17) {
+    timeOfDay = "Sore";
+  } else {
+    timeOfDay = "Malam";
+  }
+
   let defaultMealType: "SARAPAN" | "MAKAN_SIANG" | "MAKAN_MALAM" | "CAMILAN" =
     "MAKAN_SIANG";
   if (hour >= 4 && hour <= 10) {
@@ -104,5 +119,5 @@ export function getCurrentWibTimeInfo(): {
     defaultMealType = "CAMILAN";
   }
 
-  return { hour, formattedTime, defaultMealType };
+  return { hour, formattedTime, timeOfDay, defaultMealType };
 }

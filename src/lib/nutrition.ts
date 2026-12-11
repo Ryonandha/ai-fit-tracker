@@ -1,6 +1,13 @@
 export type GenderType = "MALE" | "FEMALE";
 export type ActivityLevelType = "SEDENTARY" | "LIGHT" | "MODERATE" | "ACTIVE";
 export type FitnessGoalType = "CUTTING" | "BULKING" | "MAINTAIN";
+export type FitnessLevelType = "BEGINNER" | "INTERMEDIATE" | "ADVANCED";
+export type WorkoutEnvironmentType =
+  | "HOME_NO_EQUIPMENT"
+  | "HOME_MINIMAL"
+  | "GYM"
+  | "OUTDOOR";
+export type CurrentConditionType = "FIT" | "TIRED" | "SHORT_TIME";
 export type MealTypeValue =
   | "SARAPAN"
   | "MAKAN_SIANG"
@@ -633,4 +640,301 @@ export function getWorkoutCategoryLabel(
     WORKOUT_CATEGORY_OPTIONS.find((item) => item.value === category)?.label ??
     "Latihan"
   );
+}
+
+export const FITNESS_LEVEL_OPTIONS: Array<{
+  value: FitnessLevelType;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    value: "BEGINNER",
+    label: "Jarang / Pemula",
+    shortLabel: "Pemula",
+    description:
+      "Baru mulai atau jarang olahraga — latihan low-impact, aman untuk sendi & bertahap",
+  },
+  {
+    value: "INTERMEDIATE",
+    label: "Rutin 2–3x/minggu",
+    shortLabel: "Menengah",
+    description:
+      "Sudah terbiasa olahraga teratur — intensitas sedang dan progres terukur",
+  },
+  {
+    value: "ADVANCED",
+    label: "Aktif 4x+/minggu",
+    shortLabel: "Berpengalaman",
+    description:
+      "Berpengalaman latihan intens — siap program hipertrofi atau endurance terstruktur",
+  },
+];
+
+export const WORKOUT_ENVIRONMENT_OPTIONS: Array<{
+  value: WorkoutEnvironmentType;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    value: "HOME_NO_EQUIPMENT",
+    label: "Di Rumah Tanpa Alat",
+    shortLabel: "Rumah (Tanpa Alat)",
+    description: "Gerakan berat badan sendiri (bodyweight), tanpa peralatan",
+  },
+  {
+    value: "HOME_MINIMAL",
+    label: "Alat Minimal",
+    shortLabel: "Alat Minimal",
+    description: "Dumbbell, resistance band, kettlebell, atau matras di rumah",
+  },
+  {
+    value: "GYM",
+    label: "Gym",
+    shortLabel: "Gym",
+    description: "Akses lengkap ke barbell, dumbbell, mesin beban, dan kabel",
+  },
+  {
+    value: "OUTDOOR",
+    label: "Outdoor Lari/Sepeda",
+    shortLabel: "Outdoor",
+    description: "Lari, jalan cepat, bersepeda, atau kalistenik di luar ruangan",
+  },
+];
+
+export const PREFERRED_DURATION_OPTIONS = [15, 30, 45, 60] as const;
+
+export const HABIT_TAG_OPTIONS = [
+  "Banyak duduk saat kerja",
+  "Sering begadang",
+  "Suka minuman manis/ngopi",
+  "Menu hemat / anak kos",
+  "Jarang makan sayur",
+] as const;
+
+export const CURRENT_CONDITION_OPTIONS: Array<{
+  value: CurrentConditionType;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    value: "FIT",
+    label: "Fit & Bertenaga",
+    shortLabel: "Fit",
+    description: "Siap latihan sesuai level & target harian",
+  },
+  {
+    value: "TIRED",
+    label: "Agak Lelah / Kurang Tidur",
+    shortLabel: "Agak Lelah / Kurang Tidur",
+    description: "Fokus pemulihan ringan & nutrisi ramah energi",
+  },
+  {
+    value: "SHORT_TIME",
+    label: "Waktu Mepet 15 Menit",
+    shortLabel: "Waktu Mepet 15 Menit",
+    description: "Menu praktis & sesi latihan ringkas maks 15 menit",
+  },
+];
+
+export function normalizeFitnessLevel(value?: string | null): FitnessLevelType {
+  if (value === "INTERMEDIATE" || value === "ADVANCED") return value;
+  return "BEGINNER";
+}
+
+export function normalizeWorkoutEnvironment(
+  value?: string | null
+): WorkoutEnvironmentType {
+  if (
+    value === "HOME_MINIMAL" ||
+    value === "GYM" ||
+    value === "OUTDOOR"
+  ) {
+    return value;
+  }
+  return "HOME_NO_EQUIPMENT";
+}
+
+export function parseHabitTags(habitTags?: string | null): string[] {
+  if (!habitTags) return [];
+  return habitTags
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
+export function serializeHabitTags(tags: string[]): string {
+  const unique = Array.from(
+    new Set(tags.map((tag) => tag.trim()).filter(Boolean))
+  );
+  return unique.join(",");
+}
+
+export function getFitnessLevelLabel(level: string): string {
+  return (
+    FITNESS_LEVEL_OPTIONS.find((item) => item.value === level)?.label ??
+    "Jarang / Pemula"
+  );
+}
+
+export function getWorkoutEnvironmentLabel(env: string): string {
+  return (
+    WORKOUT_ENVIRONMENT_OPTIONS.find((item) => item.value === env)?.label ??
+    "Di Rumah Tanpa Alat"
+  );
+}
+
+export interface DailyWellnessScore {
+  totalScore: number;
+  label: string;
+  badgeClass: string;
+  barClass: string;
+  breakdown: {
+    calories: number;
+    protein: number;
+    water: number;
+    sleep: number;
+  };
+}
+
+/**
+ * Menghitung Skor Gaya Hidup Harian (0–100) dari 4 pilar (masing-masing maks 25 poin):
+ * Kepatuhan Kalori, Progres Protein, Asupan Air, dan Durasi Tidur.
+ */
+export function calculateDailyWellnessScore(params: {
+  consumedCalories: number;
+  targetCalories: number;
+  consumedProtein: number;
+  targetProtein: number;
+  waterMl: number;
+  waterTargetMl: number;
+  sleepHours: number;
+}): DailyWellnessScore {
+  // 1. Kepatuhan Kalori (0–25)
+  let caloriesScore = 0;
+  if (params.consumedCalories > 0 && params.targetCalories > 0) {
+    const ratio = params.consumedCalories / params.targetCalories;
+    if (ratio >= 0.85 && ratio <= 1.1) {
+      caloriesScore = 25;
+    } else if (ratio < 0.85) {
+      caloriesScore = Math.max(1, Math.round((ratio / 0.85) * 25));
+    } else {
+      const overshoot = ratio - 1.1;
+      caloriesScore = Math.max(5, Math.round(25 - (overshoot / 0.4) * 20));
+    }
+  }
+
+  // 2. Progres Protein (0–25)
+  const proteinScore =
+    params.targetProtein > 0
+      ? Math.min(
+          25,
+          Math.max(
+            0,
+            Math.round((params.consumedProtein / params.targetProtein) * 25)
+          )
+        )
+      : 0;
+
+  // 3. Hidrasi (0–25)
+  const waterScore =
+    params.waterTargetMl > 0
+      ? Math.min(
+          25,
+          Math.max(0, Math.round((params.waterMl / params.waterTargetMl) * 25))
+        )
+      : 0;
+
+  // 4. Durasi Tidur (0–25)
+  let sleepScore = 0;
+  if (params.sleepHours > 0) {
+    if (params.sleepHours >= 7 && params.sleepHours <= 9) {
+      sleepScore = 25;
+    } else if (params.sleepHours >= 6 && params.sleepHours < 7) {
+      sleepScore = 18;
+    } else if (params.sleepHours > 9) {
+      sleepScore = 20;
+    } else if (params.sleepHours >= 5) {
+      sleepScore = 11;
+    } else {
+      sleepScore = 6;
+    }
+  }
+
+  const totalScore = Math.min(
+    100,
+    caloriesScore + proteinScore + waterScore + sleepScore
+  );
+
+  if (totalScore === 0) {
+    return {
+      totalScore,
+      label: "Mulai Catat Hari Ini",
+      badgeClass: "bg-slate-100 text-slate-600 border-slate-200",
+      barClass: "bg-slate-400",
+      breakdown: {
+        calories: caloriesScore,
+        protein: proteinScore,
+        water: waterScore,
+        sleep: sleepScore,
+      },
+    };
+  }
+  if (totalScore >= 85) {
+    return {
+      totalScore,
+      label: "Luar Biasa",
+      badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+      barClass: "bg-emerald-500",
+      breakdown: {
+        calories: caloriesScore,
+        protein: proteinScore,
+        water: waterScore,
+        sleep: sleepScore,
+      },
+    };
+  }
+  if (totalScore >= 65) {
+    return {
+      totalScore,
+      label: "Sangat Baik",
+      badgeClass: "bg-teal-50 text-teal-700 border-teal-200",
+      barClass: "bg-teal-500",
+      breakdown: {
+        calories: caloriesScore,
+        protein: proteinScore,
+        water: waterScore,
+        sleep: sleepScore,
+      },
+    };
+  }
+  if (totalScore >= 40) {
+    return {
+      totalScore,
+      label: "Cukup Baik",
+      badgeClass: "bg-amber-50 text-amber-700 border-amber-200",
+      barClass: "bg-amber-500",
+      breakdown: {
+        calories: caloriesScore,
+        protein: proteinScore,
+        water: waterScore,
+        sleep: sleepScore,
+      },
+    };
+  }
+
+  return {
+    totalScore,
+    label: "Perlu Ditingkatkan",
+    badgeClass: "bg-rose-50 text-rose-700 border-rose-200",
+    barClass: "bg-rose-500",
+    breakdown: {
+      calories: caloriesScore,
+      protein: proteinScore,
+      water: waterScore,
+      sleep: sleepScore,
+    },
+  };
 }
